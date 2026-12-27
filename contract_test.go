@@ -511,7 +511,7 @@ func FuzzWidgetContract(f *testing.F) {
 	})
 }
 
-// floor returns the start of the character that pos is in.
+// floor returns the start of the character that pos is in. CR LF is one.
 func floor(s string, pos int) int {
 	at := 0
 	for i := range s {
@@ -521,6 +521,9 @@ func floor(s string, pos int) int {
 	}
 	if pos >= len(s) {
 		return len(s)
+	}
+	if at > 0 && s[at] == '\n' && s[at-1] == '\r' {
+		at--
 	}
 	return at
 }

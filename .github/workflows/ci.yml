@@ -33,6 +33,8 @@ jobs:
       - uses: actions/setup-go@v5
         with: {go-version: stable, cache: false}
       - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s -fuzzminimizetime 100x .
+      - if: failure()
+        run: git status --short -uall testdata | cut -c4- | xargs tail -n +1
 
   models:
     runs-on: ubuntu-latest
@@ -45,6 +47,8 @@ jobs:
           for f in $(go test -list '^FuzzModel' . | grep ^Fuzz); do
             go test -run '^$' -fuzz "^$f\$" -fuzztime 20s -fuzzminimizetime 100x .
           done
+      - if: failure()
+        run: git status --short -uall testdata | cut -c4- | xargs tail -n +1
 
   interop:
     runs-on: ubuntu-latest
