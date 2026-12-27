@@ -261,7 +261,7 @@ footer { margin-top: 6rem; padding: 2rem max(1.5rem, (100vw - 75rem) / 2) 4rem; 
     <div>
       <h2>Small enough to audit</h2>
       <p>The map below shows all of it, with every use of <code>unsafe</code> marked. <a href="#audit">Commands to run and lines to check</a> are listed further down. Lines of source:</p>
-      <dl class="bars facts"><div><dt>The library</dt><dd>4,695</dd></div><div><dt>Using unsafe</dt><dd>12</dd></div><div><dt>Its tests</dt><dd>6,024</dd></div></dl>
+      <dl class="bars facts"><div><dt>The library</dt><dd>4,695</dd></div><div><dt>Using unsafe</dt><dd>12</dd></div><div><dt>Its tests</dt><dd>over 6,000</dd></div></dl>
     </div>
     <div>
       <h2>Fast enough to redraw it all</h2>
@@ -374,7 +374,7 @@ footer { margin-top: 6rem; padding: 2rem max(1.5rem, (100vw - 75rem) / 2) 4rem; 
       <h3>How to check</h3>
       <dl class="checks">
         <dt><code>go list -m all</code></dt><dd>prints one line, the module itself.</dd>
-        <dt><code>go test -race .</code></dt><dd>runs 6,024 lines of tests, on an emulated terminal and on real pseudo-terminals.</dd>
+        <dt><code>go test -race .</code></dt><dd>runs over 6,000 lines of tests, on an emulated terminal and on real pseudo-terminals.</dd>
         <dt><code>go test -fuzz FuzzScreen</code></dt><dd>is one of 23 fuzz targets. It compares random frames cell by cell with a strict terminal emulator.</dd>
         <dt><code>cd bench &amp;&amp; go test .</code></dt><dd>does the same with tmux, which shares no code with ktui.</dd>
         <dt><code>go run ./internal/site</code></dt><dd>makes this page again.</dd>

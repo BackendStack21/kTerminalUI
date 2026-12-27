@@ -322,6 +322,7 @@ func readSource(dir string) (*code, error) {
 		c.Unsafe += len(f.Unsafe)
 		c.Files = append(c.Files, f)
 	}
+	c.Tests -= c.Tests % 1000 // so that not every change to them is one to the page
 	sort.Strings(c.Fuzz)
 	for i := range imports {
 		c.Imports = append(c.Imports, i)
