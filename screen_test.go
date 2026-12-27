@@ -319,6 +319,18 @@ func TestRender(t *testing.T) {
 	}
 }
 
+// TestHalves draws an emoji over the halves of two wide characters.
+func TestHalves(t *testing.T) {
+	s := NewScreen(9, 1)
+	s.View().Print(0, 0, Style{}, "a世界b")
+	s.Render(nil)
+	s.Clear()
+	s.View().Print(0, 0, Style{}, "ab⚠️ c")
+	if got, want := string(s.Render(nil)), "\x1b[?2026h\x1b[1;2Hb\x1b[3X⚠️\x1b[1;5H c\x1b[?2026l"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // shift moves rows [lo, hi) of what is drawn by d, to provoke scrolling.
 func shift(s *Screen, lo, hi, d int) {
 	if lo >= hi || max(d, -d) >= hi-lo {

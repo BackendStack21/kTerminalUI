@@ -191,8 +191,14 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 		if c.r >= utf8.RuneSelf {
 			if sure = settled(c.r); !sure && n == 2 {
 				// If the terminal finds it narrow, whatever is in the
-				// second cell would stay.
-				out = append(out, "\x1b[2X"...)
+				// second cell would stay. If that is the first half of a
+				// wide character, do not leave tmux with the other half,
+				// or writing there erases this one, too.
+				if x+2 < len(b) && f[x+2].r == tail {
+					out = append(out, "\x1b[3X"...)
+				} else {
+					out = append(out, "\x1b[2X"...)
+				}
 			}
 		}
 		switch {
