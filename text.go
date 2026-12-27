@@ -1,6 +1,7 @@
 package ktui
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -152,6 +153,8 @@ func Width(s string) int {
 //			break
 //		}
 //	}
+//
+// This way a line break at the end does not begin another line.
 func Wrap(s string, w int) (line, rest string) {
 	end, resume := wrap(s, w)
 	return s[:end], s[resume:]
@@ -169,7 +172,7 @@ func wrap(s string, w int) (end, resume int) {
 			switch {
 			case s[i] == ' ':
 				return i, i + 1
-			case brk > 0:
+			case after > 0:
 				return brk, after
 			}
 			return i, i
@@ -200,27 +203,32 @@ type span struct {
 	start, end int  // offsets into the text
 	num        int  // which line of the text this belongs to
 	first      bool // whether it is the beginning of that line
+	width      int  // in columns, if lines are left alone
 }
 
 func (l *lines) layout(text string, width int) {
-	i, keep := 0, 0
+	i, keep, first := 0, 0, true
 	if l.at != nil && l.width == width {
 		if l.text == text {
 			return
 		}
 		keep = l.find(commonPrefix(l.text, text))
-		for !l.at[keep].first {
+		// Where a line was wrapped depends on what is on the next one.
+		for n := 0; n < 3 && !l.at[keep].first; n++ {
 			keep--
 		}
-		i, l.n = l.at[keep].start, l.at[keep].num
+		i, l.n, first = l.at[keep].start, l.at[keep].num, l.at[keep].first
+		if slices.ContainsFunc(l.at[keep:], func(s span) bool { return s.width == l.widest }) {
+			l.widest = 0
+			for _, s := range l.at[:keep] {
+				l.widest = max(l.widest, s.width)
+			}
+		}
 	} else {
-		l.n = 0
-	}
-	if keep == 0 {
-		l.widest = 0 // otherwise it may be too large, which does no harm
+		l.n, l.widest = 0, 0
 	}
 	l.text, l.width, l.at = text, width, l.at[:keep]
-	for first := true; ; {
+	for {
 		end, resume := 0, 0
 		if width > 0 {
 			end, resume = wrap(text[i:], width)
@@ -229,10 +237,15 @@ func (l *lines) layout(text string, width int) {
 		} else {
 			resume = end + 1
 		}
-		l.at = append(l.at, span{i, i + end, l.n, first})
-		if width == 0 {
-			l.widest = max(l.widest, Width(text[i:i+end]))
+		s := span{start: i, end: i + end, num: l.n, first: first}
+		if s.end > i && s.end < len(text) && text[s.end-1] == '\r' && text[s.end] == '\n' {
+			s.end--
 		}
+		if width == 0 {
+			s.width = Width(text[i:s.end])
+			l.widest = max(l.widest, s.width)
+		}
+		l.at = append(l.at, s)
 		if first = i+end < len(text) && text[i+end] == '\n'; first {
 			l.n++
 		} else if end == resume && i+end == len(text) {
@@ -301,20 +314,25 @@ func offset(s string, col int) int {
 	return i
 }
 
-// printMarked draws text[from:to] with marked ranges in a different style. The
-// marks must be sorted.
-func (v View) printMarked(x, y int, text string, from, to int, marks [][]int, style func(i int) Style) {
-	for i := range marks {
-		a, b := max(marks[i][0], from), min(marks[i][1], to)
-		if a >= to {
+// overprint draws parts of l once more, in a different style. The text of l must
+// have been drawn at column x of the first row, and the parts must be in order.
+// Characters that are partly in one belong to it.
+func (v View) overprint(x int, text string, l span, n int, part func(i int) (from, to int, st Style)) {
+	at := l.start
+	for i := 0; i < n; i++ {
+		from, to, st := part(i)
+		if from >= l.end {
 			break
 		}
-		if a >= b {
+		if to = min(to, l.end); to <= max(from, at) {
 			continue
 		}
-		x = v.Print(x, y, Style{}, text[from:a])
-		x = v.Print(x, y, style(i), text[a:b])
-		from = b
+		for at < to {
+			_, k, w := next(text[at:l.end])
+			if at+k > from {
+				v.Print(x, 0, st, text[at:at+k])
+			}
+			at, x = at+k, x+w
+		}
 	}
-	v.Print(x, y, Style{}, text[from:to])
 }

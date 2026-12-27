@@ -385,12 +385,19 @@ func FuzzWidgetContract(f *testing.F) {
 		case 4:
 			text := str()
 			p := Viewport{Wrap: tp.byte()&1 == 0, Follow: tp.byte()&1 == 0, Numbers: tp.byte()&1 == 0}
+			p.Spans = func(int) []Span {
+				from := tp.num() / 2
+				return []Span{{from, from + tp.byte()%9, Style{Fg: Red}}, {from + 9, tp.num(), Style{Fg: Blue}}}
+			}
 			steps(func() {
 				atEnd := p.AtEnd()
 				if tp.byte()&1 == 0 {
 					text += "\n" + str()
 				}
 				s.Clear()
+				if tp.byte() < 30 {
+					p.Draw(v.Sub(0, 0, v.W, 0), text)
+				}
 				p.Draw(v, text)
 				if p.Follow && atEnd && !p.AtEnd() {
 					t.Fatal("does not follow")

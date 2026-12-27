@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -402,6 +403,16 @@ func TestPicker(t *testing.T) {
 	if p.Index() != 1 {
 		t.Error("custom match", p.Index())
 	}
+	p = Picker{}
+	many := func(i int) string { return "item" + strconv.Itoa(i) }
+	p.Update(100, many)
+	press1(p.Handle, KeyEnd)
+	if p.Update(10, many); p.Index() != 9 {
+		t.Error("at", p.Index(), "of 10")
+	}
+	if p.Filter.Text = "7"; p.Index() != 7 {
+		t.Error("filter set by the program gives", p.Index())
+	}
 }
 
 func TestFuzzy(t *testing.T) {
@@ -418,6 +429,7 @@ func TestFuzzy(t *testing.T) {
 	better("foo", "afoo", "f o o")
 	better("fb", "FooBar", "afxb")
 	better("é", "É", "xé")
+	better("οδος", "ΟΔΟΣ", "ΧΟΔΟΣ")
 	if _, ok := Fuzzy("ba", "ab"); ok {
 		t.Error("order is ignored")
 	}
@@ -454,6 +466,14 @@ func TestTree(t *testing.T) {
 	tr.Row = nil
 	press1(tr.Handle, KeyLeft, KeyLeft, KeyLeft, ' ')
 	show("▸ a\n  f")
+	roots[0].Open = true
+	tr.Draw(s.View(), roots)
+	press1(tr.Handle, KeyEnd)
+	roots = append([]*Node{{Text: "new"}}, roots...)
+	tr.roots = roots
+	if press1(tr.Handle, KeyRight); tr.Current().Text != "f" {
+		t.Error("cursor slipped to", tr.Current().Text)
+	}
 	tr.Draw(s.View(), nil)
 	if tr.Current() != nil || tr.Handle(key(KeyRight)) {
 		t.Error("empty tree")
@@ -487,6 +507,10 @@ func TestFilePicker(t *testing.T) {
 	press1(f.Handle, KeyDown, KeyEnter)
 	if f.Picked != filepath.Join(dir, "b.go") {
 		t.Error("picked", f.Picked)
+	}
+	os.WriteFile(filepath.Join(dir, "0"), nil, 0o644)
+	if f.Reload(); f.Path() != filepath.Join(dir, "b.go") {
+		t.Error("cursor slipped to", f.Path())
 	}
 	press1(f.Handle, KeyHome, KeyRight)
 	show("c.go")
@@ -603,7 +627,7 @@ func TestShrink(t *testing.T) {
 	ta := TextArea{Text: "one\ntwo"}
 	ta.Select(0, 7)
 	ta.Text = "o"
-	if line, col := ta.Cursor(); ta.Selected() != "o" || line != 0 || col != 1 {
+	if line, col := ta.Cursor(); ta.Selected() != "" || line != 0 || col != 1 {
 		t.Error(ta.Selected(), line, col)
 	}
 	ta.Draw(s.View(), true)
@@ -621,6 +645,130 @@ func TestShrink(t *testing.T) {
 	s.Clear()
 	ta.Draw(s.View(), true)
 	snapshot(t, s, "a    b\nc")
+}
+
+func TestLineBreaks(t *testing.T) {
+	ta := TextArea{Text: "one\r\ntwo"}
+	if press1(ta.Handle, KeyEnd, '!', KeyRight, 'x', KeyLeft, KeyBackspace, 'y'); ta.Text != "one!yxtwo" {
+		t.Errorf("%q", ta.Text)
+	}
+	in := Input{}
+	in.Handle(Event{Kind: EventPaste, Text: "a\r\nb\rc\nd"})
+	if in.Text != "a b c d" {
+		t.Errorf("%q", in.Text)
+	}
+	if line, rest := Wrap(" abcdef", 6); line != "" || rest != "abcdef" {
+		t.Errorf("%q %q", line, rest)
+	}
+	in = Input{Limit: 3}
+	in.Handle(Event{Kind: EventPaste, Text: "🇩🇪🇫🇷"})
+	if in.Text != "🇩🇪" {
+		t.Errorf("%q", in.Text)
+	}
+	in.Check = func(string) error { return errors.New("no") }
+	if in.Set("🇩🇪"); in.Err == nil || in.Pos != len("🇩🇪") {
+		t.Error("not checked", in.Err, in.Pos)
+	}
+}
+
+func TestLines(t *testing.T) {
+	ta := TextArea{Text: "some words that do not fit\nx"}
+	s := NewScreen(12, 9)
+	for _, ta.Numbers = range []bool{false, true} {
+		n := ta.Lines(12)
+		s.Clear()
+		ta.Draw(s.View(), false)
+		if got := strings.Count(strings.TrimRight(s.String(), "\n"), "\n") + 1; got != n {
+			t.Errorf("Lines says %d:\n%s", n, s)
+		}
+	}
+	ta = TextArea{Text: "one two\nthree"}
+	if press1(ta.Handle, KeyDown); ta.Pos != len("one two\n") {
+		t.Error("Down before the first frame goes to", ta.Pos)
+	}
+}
+
+// TestLog is about a text that keeps growing.
+func TestLog(t *testing.T) {
+	s := NewScreen(9, 3)
+	log := Viewport{Follow: true}
+	text := "0"
+	add := func(n int) {
+		for i := 0; i < n; i++ {
+			text += "\n" + strconv.Itoa(i)
+		}
+	}
+	add(9)
+	log.Draw(s.View(), text)
+	log.Highlight(nil)
+	add(1)
+	log.Draw(s.View(), text)
+	if !log.AtEnd() {
+		t.Error("clearing the highlights stops following")
+	}
+	add(5)
+	log.Draw(s.View().Sub(0, 0, 9, 0), text) // no room at all
+	if log.Percent() != 100 {
+		t.Error("percent", log.Percent())
+	}
+	log.Draw(s.View(), text)
+	if !log.AtEnd() {
+		t.Error("having no room stops following")
+	}
+	log.Highlight([][]int{{0, 1}, {4, 5}, {20, 21}})
+	log.Next(1)
+	log.Draw(s.View(), text)
+	top := log.Top
+	add(1)
+	log.UpdateHighlight([][]int{{0, 1}, {4, 5}, {20, 21}, {len(text) - 1, len(text)}})
+	log.Draw(s.View(), text)
+	if at, n := log.Highlighted(); at != 1 || n != 4 || log.Top != top {
+		t.Error("at highlight", at, "of", n, "line", log.Top)
+	}
+	log.UpdateHighlight(nil)
+	if at, _ := log.Highlighted(); at != 0 {
+		t.Error("at highlight", at)
+	}
+
+	// A narrower text that begins with the same line.
+	p := Viewport{}
+	p.Draw(s.View(), "x\n"+strings.Repeat("long ", 9))
+	press1(p.Handle, KeyRight, KeyRight, KeyRight)
+	s.Clear()
+	p.Draw(s.View(), "x\ny")
+	snapshot(t, s, "x\ny")
+}
+
+func TestSpans(t *testing.T) {
+	s := NewScreen(6, 4)
+	p := Viewport{Wrap: true, Spans: func(line int) []Span {
+		return [][]Span{{{0, 2, Style{Fg: Red}}, {3, 8, Style{Fg: Blue}}}, {{-5, 1, Style{Fg: Green}}, {2, 99, Style{Fg: Red}}}}[line]
+	}}
+	p.Highlight([][]int{{1, 5}})
+	p.Mark.Bg = White
+	p.Draw(s.View(), "ab cdefgh\nx👩‍💻y")
+	snapshot(t, s, "ab\ncdefgh\nx👩‍💻y")
+	got := ""
+	for i := range s.back {
+		c := s.back[i]
+		if i%s.W == 0 {
+			got += "|"
+		}
+		switch {
+		case c.Bg != 0:
+			got += "m"
+		case c.r == 0:
+			got += " "
+		default:
+			got += map[Color]string{0: ".", Red: "r", Blue: "b", Green: "g"}[c.Fg]
+		}
+	}
+	if got != "|rm    |mmbbb.|grrr  |      " {
+		t.Error(got)
+	}
+	if s.back[2*s.W+1].r < clusterLo {
+		t.Error("the emoji was split")
+	}
 }
 
 func TestPrintFit(t *testing.T) {

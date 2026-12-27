@@ -84,7 +84,11 @@ func (p *Progress) Draw(v View, fraction float64) {
 	}
 	if !p.NoPercent {
 		var b [4]byte
-		t := append(appendInt(b[:0], int(p.shown*100+0.5)), '%')
+		percent := int(p.shown*100 + 0.5)
+		if p.shown < 1 {
+			percent = min(percent, 99)
+		}
+		t := append(appendInt(b[:0], percent), '%')
 		label := v.CutRight(5)
 		for i, c := range t {
 			label.Set(label.W-len(t)+i, 0, Style{}, rune(c))
@@ -111,8 +115,10 @@ func (p *Progress) step(target float64, elapsed time.Duration) {
 	}
 }
 
-// Blend mixes two colours made with [RGB], from a at t = 0 to b at t = 1.
+// Blend mixes two colours, from a at t = 0 to b at t = 1. For indexed colours it goes
+// by what they usually look like.
 func Blend(a, b Color, t float64) Color {
+	a, b = toRGB(a), toRGB(b)
 	if !(t > 0) {
 		t = 0
 	}
@@ -329,7 +335,8 @@ type Help struct {
 	Text Style // zero means Dim
 }
 
-// Draw shows the bindings that are enabled. What does not fit is left out.
+// Draw shows the bindings that are enabled. What does not fit is left out, except
+// that the first column is clipped.
 func (h Help) Draw(v View, groups ...[]Binding) {
 	if h.Key == (Style{}) {
 		h.Key.Attr = Bold

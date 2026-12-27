@@ -90,7 +90,7 @@ drawn. They cover what [Bubbles](https://github.com/charmbracelet/bubbles) offer
 | textarea | `TextArea` | with selection |
 | textinput | `Input` | suggestions, validation, masking |
 | tree | `Tree` | |
-| viewport | `Viewport` | wrapping, line numbers, search marks |
+| viewport | `Viewport` | wrapping, line numbers, styled spans, search marks |
 
 `Box`, `Text`, `Spark` and `Scrollbar` are methods of a view.
 

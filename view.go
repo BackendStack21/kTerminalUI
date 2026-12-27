@@ -221,7 +221,7 @@ func (v View) PrintRight(y int, st Style, s string) { v.Print(v.W-Width(s), y, s
 func (v View) PrintCenter(y int, st Style, s string) { v.Print((v.W-Width(s))/2, y, st, s) }
 
 // Text draws s word-wrapped to the width of v, leaving out the first skip
-// lines. It returns the total number of lines s takes up.
+// lines. It returns the total number of lines s takes up, as by [Wrap].
 func (v View) Text(st Style, s string, skip int) int {
 	n := 0
 	for line := ""; ; n++ {

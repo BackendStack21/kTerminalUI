@@ -271,7 +271,7 @@ func FuzzWidgets(f *testing.F) {
 				}
 				ta.Selected()
 				ta.Cursor()
-				ta.Lines()
+				ta.Lines(tp.num())
 				if i := pk.Index(); i >= len(items) {
 					t.Fatalf("item %d of %d", i, len(items))
 				}
@@ -335,6 +335,9 @@ type model struct {
 func modelOf(s string) (m model) {
 	for s != "" {
 		_, n, _ := next(s)
+		if strings.HasPrefix(s, "\r\n") {
+			n = 2
+		}
 		m.text, s = append(m.text, s[:n]), s[n:]
 	}
 	m.sel = -1
@@ -351,7 +354,8 @@ func (m *model) cut(a, b int) {
 
 func (m *model) edge(d int) int { // where the line begins or ends
 	p := m.pos
-	for d < 0 && p > 0 && m.text[p-1] != "\n" || d > 0 && p < len(m.text) && m.text[p] != "\n" {
+	breaks := func(s string) bool { return strings.HasSuffix(s, "\n") }
+	for d < 0 && p > 0 && !breaks(m.text[p-1]) || d > 0 && p < len(m.text) && !breaks(m.text[p]) {
 		p += d
 	}
 	return p
@@ -413,6 +417,7 @@ func (m *model) press(k Key) {
 // FuzzTextArea compares the editor with the model, without combining characters
 // since those may join with what is around them.
 func FuzzTextArea(f *testing.F) {
+	f.Add("one~two~~世~", []byte("\x03\x0a\x06\x06\x02\x06\x01\x08\x4a\x4b\x4c\x05\x4d\x4e\x40\x41"))
 	f.Add("hello\nworld", []byte("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e"))
 	keys := []Key{KeyLeft, KeyRight, KeyHome, KeyEnd, Ctrl | KeyHome, Ctrl | KeyEnd, KeyBackspace, KeyDelete, Ctrl | 'k',
 		KeyEnter, 'a', ' ', '世', Shift | KeyLeft, Shift | KeyRight, Shift | KeyHome, Shift | KeyEnd, KeyLeft, KeyRight}
@@ -423,6 +428,7 @@ func FuzzTextArea(f *testing.F) {
 			}
 			return r
 		}, text)
+		text = strings.ReplaceAll(text, "~", "\r\n")
 		s := NewScreen(9, 4)
 		ta, m := TextArea{Text: text}, modelOf(text)
 		for i, p := range presses[:min(len(presses), 200)] {

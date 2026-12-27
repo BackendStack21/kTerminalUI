@@ -139,11 +139,13 @@ func (e *editor) insert(s string) {
 	}
 	if e.limit > 0 {
 		room := e.limit - utf8.RuneCountInString(e.text)
-		for i := range s {
-			if room--; room < 0 {
+		for i := 0; i < len(s); {
+			_, n, _ := next(s[i:]) // so as not to insert half a flag
+			if room -= utf8.RuneCountInString(s[i : i+n]); room < 0 {
 				s = s[:i]
 				break
 			}
+			i += n
 		}
 	}
 	e.replace(e.pos, e.pos, s)
@@ -164,7 +166,7 @@ func (e *editor) transpose() {
 		e.pos = e.left()
 	}
 	a, b := e.left(), e.right()
-	if a < e.lineStart() || a == e.pos || b == e.pos || e.text[e.pos] == '\n' {
+	if a < e.lineStart() || a == e.pos || b == e.pos || e.text[b-1] == '\n' {
 		return
 	}
 	e.replace(a, b, e.text[e.pos:b]+e.text[a:e.pos])
@@ -180,6 +182,9 @@ func (e *editor) right() int {
 	if e.pos == len(e.text) {
 		return e.pos
 	}
+	if strings.HasPrefix(e.text[e.pos:], "\r\n") {
+		return e.pos + 2
+	}
 	_, n, _ := next(e.text[e.pos:])
 	return e.pos + n
 }
@@ -187,6 +192,9 @@ func (e *editor) right() int {
 func (e *editor) left() int {
 	i := e.lineStart()
 	if i == e.pos {
+		if strings.HasSuffix(e.text[:i], "\r\n") {
+			return i - 2
+		}
 		return max(i-1, 0) // the line break, or the start of the text
 	}
 	// Characters can only be told apart going forward.
@@ -203,6 +211,9 @@ func (e *editor) lineStart() int { return strings.LastIndexByte(e.text[:e.pos], 
 
 func (e *editor) lineEnd() int {
 	if i := strings.IndexByte(e.text[e.pos:], '\n'); i >= 0 {
+		if i > 0 && e.text[e.pos+i-1] == '\r' {
+			i--
+		}
 		return e.pos + i
 	}
 	return len(e.text)
@@ -244,7 +255,7 @@ type Input struct {
 	Pos   int    // the cursor, as a byte offset into Text
 	Hint  string // shown while Text is empty
 	Style Style
-	Limit int  // maximum number of characters, 0 means any
+	Limit int  // maximum number of characters (runes), 0 means any
 	Mask  rune // shown in place of every character if set, -1 shows nothing
 
 	// Suggest lists possible completions. The first one that starts with Text
@@ -252,8 +263,8 @@ type Input struct {
 	// through the alternatives.
 	Suggest []string
 
-	// Check, if set, validates the text after every change. Its result is
-	// kept in Err.
+	// Check, if set, validates the text after every change made by Handle and
+	// Set. Its result is kept in Err.
 	Check func(text string) error
 	Err   error
 
@@ -298,6 +309,8 @@ func (in *Input) masked(s string) string {
 	return strings.Repeat(string(in.Mask), n)
 }
 
+var oneLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
 // Suggestion returns the completion on offer, or "" if there is none.
 func (in *Input) Suggestion() string { return in.suggestion(0) }
 
@@ -332,6 +345,12 @@ func (in *Input) completes(s string) bool {
 		(in.Limit <= 0 || utf8.RuneCountInString(s) <= in.Limit)
 }
 
+// Set changes the text and puts the cursor at the end of it.
+func (in *Input) Set(text string) {
+	in.Text = text + "." // in any case a change, so that it is checked
+	in.change(text, len(text))
+}
+
 // Handle processes typing, pasting, clicks and the usual editing keys. It leaves
 // Enter and Esc to the caller, and unless there is a suggestion also Tab, Up and
 // Down.
@@ -356,7 +375,7 @@ func (in *Input) Handle(ev Event) bool {
 	if s := in.Suggestion(); s != "" {
 		switch ev.Key {
 		case KeyTab, KeyRight:
-			in.set(s, len(s))
+			in.change(s, len(s))
 			return true
 		case KeyUp:
 			in.suggestion(-1)
@@ -380,14 +399,14 @@ func (in *Input) Handle(ev Event) bool {
 			return true
 		}
 	}
-	ev.Text = strings.ReplaceAll(ev.Text, "\n", " ")
+	ev.Text = oneLine.Replace(ev.Text)
 	e := editor{in.Text, in.Pos, -1, in.Limit}
 	used := e.handle(ev)
-	in.set(e.text, e.pos)
+	in.change(e.text, e.pos)
 	return used
 }
 
-func (in *Input) set(text string, pos int) {
+func (in *Input) change(text string, pos int) {
 	changed := text != in.Text
 	in.Text, in.Pos = text, pos
 	if changed {
@@ -398,17 +417,20 @@ func (in *Input) set(text string, pos int) {
 	}
 }
 
-// TextArea is a multi-line text editor. Long lines are wrapped.
+// TextArea is a multi-line text editor. Long lines are wrapped. Changing Text or
+// Pos removes the selection.
 type TextArea struct {
 	Text    string
 	Pos     int    // the cursor, as a byte offset into Text
 	Hint    string // shown while Text is empty
 	Style   Style
-	Limit   int  // maximum number of characters, 0 means any
+	Limit   int  // maximum number of characters (runes), 0 means any
 	Numbers bool // show line numbers
 
 	anchor int // the other end of the selection plus 1, 0 if there is none
 	drag   bool
+	text   string // Text and Pos as of when anchor was set
+	pos    int
 	column int // where Up and Down try to stay plus 1, 0 if not moving
 	top    int
 	lines  lines
@@ -430,12 +452,13 @@ func (t *TextArea) Draw(v View, focus bool) {
 		v.Text(Style{Attr: Dim}, t.Hint, 0)
 	}
 	from, to := t.Selection()
-	selection := [1][]int{{from, to}}
 	cur := t.lines.find(t.Pos)
 	t.top = max(min(t.top, cur, len(t.lines.at)-v.H), cur-v.H+1, 0)
 	for y := 0; y < v.H && t.top+y < len(t.lines.at); y++ {
 		l := t.lines.at[t.top+y]
-		v.printMarked(0, y, t.Text, l.start, l.end, selection[:], func(int) Style { return Style{Attr: Reverse} })
+		row := v.Sub(0, y, v.W, 1)
+		row.Print(0, 0, Style{}, t.Text[l.start:l.end])
+		row.overprint(0, t.Text, l, 1, func(int) (int, int, Style) { return from, to, Style{Attr: Reverse} })
 		if gutter.W > 0 {
 			l.drawNumber(gutter, y)
 		}
@@ -448,20 +471,31 @@ func (t *TextArea) Draw(v View, focus bool) {
 // layout brings the wrapped lines up to date with the text.
 func (t *TextArea) layout() {
 	t.clamp()
-	t.lines.layout(t.Text, max(t.view.W-1, 1)) // the cursor may be at the end
+	if t.view.W > 0 {
+		t.lines.layout(t.Text, max(t.view.W-1, 1)) // the cursor may be at the end
+	} else {
+		t.lines.layout(t.Text, 0)
+	}
 }
 
 // clamp accounts for the program having changed Text or Pos.
 func (t *TextArea) clamp() {
-	t.Pos = snap(t.Text, t.Pos)
-	if t.anchor > 0 {
-		t.anchor = snap(t.Text, t.anchor-1) + 1
+	if t.anchor > 0 && (t.Text != t.text || t.Pos != t.pos) {
+		t.anchor = 0
 	}
+	t.Pos = snap(t.Text, t.Pos)
 }
 
-// Lines returns the number of lines after wrapping to the width last drawn at.
-func (t *TextArea) Lines() int {
-	t.layout()
+// Lines returns the number of rows it takes to show all of the text in a view that
+// is w columns wide, for making room for it.
+func (t *TextArea) Lines(w int) int {
+	if t.Numbers {
+		v := View{W: w}
+		t.lines.n = strings.Count(t.Text, "\n") + 1
+		t.lines.numbers(&v)
+		w = v.W
+	}
+	t.lines.layout(t.Text, max(w-1, 1))
 	return len(t.lines.at)
 }
 
@@ -480,6 +514,7 @@ func (t *TextArea) Selection() (from, to int) {
 // Select selects a range of Text and puts the cursor at the end of it.
 func (t *TextArea) Select(from, to int) {
 	t.Pos, t.anchor = snap(t.Text, to), snap(t.Text, from)+1
+	t.text, t.pos = t.Text, t.Pos
 }
 
 // Selected returns the selected text. To copy it, pass it to [Term.Copy].
@@ -561,6 +596,7 @@ func (t *TextArea) Handle(ev Event) bool {
 		t.column = 0
 	}
 	t.Text, t.Pos, t.anchor = e.text, e.pos, e.anchor+1
+	t.text, t.pos = t.Text, t.Pos
 	return used
 }
 
@@ -580,7 +616,8 @@ func (t *TextArea) offset(line, col int) int {
 	return l.start + i
 }
 
-// Viewport shows a text that is larger than the screen.
+// Viewport shows a text that is larger than the screen. Text is plain; for colours
+// use Style and Spans, not escape sequences.
 type Viewport struct {
 	Top     int   // first line shown, after wrapping
 	Left    int   // columns scrolled to the right, unless Wrap is set
@@ -590,7 +627,12 @@ type Viewport struct {
 	Mark    Style // of highlighted text, zero means Reverse
 
 	// Style, if set, returns the style of a line of the text, counting from 0.
+	// If the text ends in a line break there is an empty line after that.
 	Style func(line int) Style
+
+	// Spans, if set, returns the parts of a line that have a style of their
+	// own, in order. It is only called for visible lines.
+	Spans func(line int) []Span
 
 	marks [][]int
 	mark  int
@@ -599,8 +641,14 @@ type Viewport struct {
 	view  View
 }
 
-// Draw shows text. Text that was added since the last time is all that takes time
-// to process.
+// Span is a range of bytes of a line of text and how to draw it.
+type Span struct {
+	From, To int
+	Style    Style
+}
+
+// Draw shows text. Only what comes after the first difference from the last text
+// takes time to process, so it is fine to add to a large one all the time.
 func (p *Viewport) Draw(v View, text string) {
 	follow := p.Follow && !p.seek && (p.lines.at == nil || p.AtEnd())
 	gutter := View{}
@@ -639,6 +687,14 @@ func (p *Viewport) Draw(v View, text string) {
 	}
 	p.scroll(0, 0)
 
+	begin := 0 // of the line of text that a row belongs to
+	if p.Spans != nil {
+		k := p.Top
+		for k > 0 && !p.lines.at[k].first {
+			k--
+		}
+		begin = p.lines.at[k].start
+	}
 	first := 0 // mark that may be visible
 	if len(p.marks) > 0 && v.H > 0 {
 		hi := len(p.marks)
@@ -656,7 +712,17 @@ func (p *Viewport) Draw(v View, text string) {
 		if p.Style != nil {
 			row = row.Paint(p.Style(l.num))
 		}
-		row.printMarked(-p.Left, 0, text, l.start, l.end, p.marks[first:], func(i int) Style {
+		row.Print(-p.Left, 0, Style{}, text[l.start:l.end])
+		if l.first {
+			begin = l.start
+		}
+		if p.Spans != nil {
+			spans := p.Spans(l.num)
+			row.overprint(-p.Left, text, l, len(spans), func(i int) (int, int, Style) {
+				return begin + min(max(spans[i].From, 0), len(text)), begin + min(spans[i].To, len(text)), spans[i].Style
+			})
+		}
+		row.overprint(-p.Left, text, l, len(p.marks)-first, func(i int) (int, int, Style) {
 			st := p.Mark
 			if st == (Style{}) {
 				st.Attr = Reverse
@@ -664,7 +730,7 @@ func (p *Viewport) Draw(v View, text string) {
 			if first+i == p.mark {
 				st.Attr |= Bold | Underline
 			}
-			return st
+			return p.marks[first+i][0], p.marks[first+i][1], st
 		})
 		if gutter.W > 0 {
 			l.drawNumber(gutter, y)
@@ -673,7 +739,7 @@ func (p *Viewport) Draw(v View, text string) {
 }
 
 func (p *Viewport) scroll(dx, dy int) {
-	end := len(p.lines.at) - max(p.view.H, 1)
+	end := p.hidden()
 	p.Top = max(min(p.Top, end), 0)
 	p.Top = max(min(p.Top+dy, end), 0)
 	p.Left = max(min(p.Left, p.lines.widest-p.view.W), 0)
@@ -681,11 +747,14 @@ func (p *Viewport) scroll(dx, dy int) {
 }
 
 // AtEnd reports whether the last line is visible.
-func (p *Viewport) AtEnd() bool { return p.Top >= len(p.lines.at)-p.view.H }
+func (p *Viewport) AtEnd() bool { return p.Top >= p.hidden() }
+
+// hidden returns the number of lines that there is no room for.
+func (p *Viewport) hidden() int { return max(len(p.lines.at)-max(p.view.H, 1), 0) }
 
 // Percent returns how far down the text is scrolled, from 0 to 100.
 func (p *Viewport) Percent() int {
-	if hidden := len(p.lines.at) - p.view.H; hidden > 0 {
+	if hidden := p.hidden(); hidden > 0 {
 		return min(max(p.Top, 0), hidden) * 100 / hidden
 	}
 	return 100
@@ -699,9 +768,17 @@ func (p *Viewport) Lines() int { return len(p.lines.at) }
 func (p *Viewport) Highlighted() (current, total int) { return p.mark, len(p.marks) }
 
 // Highlight marks parts of the text and makes the first of them visible. The
-// format is that of regexp's FindAllStringIndex.
+// format is that of regexp's FindAllStringIndex. Use UpdateHighlight after the text
+// has changed.
 func (p *Viewport) Highlight(marks [][]int) {
-	p.marks, p.mark, p.seek = marks, 0, true
+	p.marks, p.mark, p.seek = marks, 0, len(marks) > 0
+}
+
+// UpdateHighlight is like Highlight, but neither scrolls nor goes back to the
+// first of them.
+func (p *Viewport) UpdateHighlight(marks [][]int) {
+	p.marks, p.mark = marks, max(min(p.mark, len(marks)-1), 0)
+	p.seek = p.seek && len(marks) > 0
 }
 
 // Next goes to the d-th highlight after the current one, or before it if d is
@@ -713,7 +790,8 @@ func (p *Viewport) Next(d int) {
 	}
 }
 
-// Handle processes the arrow, paging, Home and End keys and the mouse wheel.
+// Handle processes the arrow, paging, Home and End keys, Space, Ctrl+U and Ctrl+D
+// for half a page, and the mouse wheel.
 func (p *Viewport) Handle(ev Event) bool {
 	if _, _, ok := p.view.Hit(ev); ev.Kind == EventMouse && !ok {
 		return false

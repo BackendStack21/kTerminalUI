@@ -368,7 +368,7 @@ func csi(p [4]int, alt [3]int, private, final byte) Event {
 		k += 'a' - 'A'
 	case k&(Shift|Ctrl) == Shift && c >= 'a' && c <= 'z':
 		k = k&^Shift - 'a' + 'A'
-	case k&(Shift|Ctrl) == Shift && c >= 'A' && c <= 'Z':
+	case k&(Shift|Ctrl) == Shift && c < KeyEsc:
 		k &^= Shift
 	}
 	return press(k)

@@ -364,16 +364,33 @@ func to256(c Color) Color {
 	return Index(uint8(16 + 36*ri + 6*gi + bi))
 }
 
+// toRGB returns an approximation of an indexed colour.
+func toRGB(c Color) Color {
+	if c&^0xffffff != colorIndex {
+		return c
+	}
+	i := c & 0xff
+	switch {
+	case i >= 232:
+		return RGB(uint32(8+10*(i-232)) * 0x010101)
+	case i >= 16:
+		i -= 16
+		return RGB(uint32(i/36*51<<16 | i/6%6*51<<8 | i%6*51))
+	case i == 7:
+		return RGB(0xe5e5e5)
+	case i == 8:
+		return RGB(0x7f7f7f)
+	}
+	on := Color(0xcd)
+	if i > 8 {
+		on = 0xff
+	}
+	return RGB(uint32((i&1<<16 | i>>1&1<<8 | i>>2&1) * on))
+}
+
 // to16 maps a colour outside the 16 ANSI ones to one of them.
 func to16(c Color) Color {
-	if c&^0xffffff == colorIndex {
-		if i := c & 0xff; i >= 232 {
-			c = RGB(uint32(8+10*(i-232)) * 0x010101)
-		} else {
-			i -= 16
-			c = RGB(uint32(i/36*51<<16 | i/6%6*51<<8 | i%6*51))
-		}
-	}
+	c = toRGB(c)
 	r, g, b := c>>16&0xff, c>>8&0xff, c&0xff
 	hi := max(r, g, b)
 	if hi < 48 {

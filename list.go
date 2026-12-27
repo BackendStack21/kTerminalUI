@@ -187,9 +187,10 @@ type Picker struct {
 	Match   func(pattern, text string) (score int, ok bool) // nil means Fuzzy
 	InOrder bool                                            // do not sort by score
 
-	hits []hit
-	n    int
-	text func(i int) string
+	hits     []hit
+	filtered string // what hits is about
+	n        int
+	text     func(i int) string
 }
 
 type hit struct{ item, score int }
@@ -203,6 +204,7 @@ func (p *Picker) Update(n int, text func(i int) string) {
 
 // Draw shows the matching items: their text, or if row is set, whatever it draws.
 func (p *Picker) Draw(v View, row func(v View, i int)) {
+	p.sync()
 	head := v.CutTop(1)
 	if p.Typing || p.Filter.Text != "" {
 		head.CutLeft(2).Print(0, 0, Style{Attr: Bold}, "/")
@@ -235,10 +237,18 @@ func (p *Picker) Draw(v View, row func(v View, i int)) {
 	})
 }
 
+// sync accounts for the program having changed the filter.
+func (p *Picker) sync() {
+	if p.Filter.Text != p.filtered {
+		p.refilter()
+	}
+}
+
 func (p *Picker) refilter() {
-	p.hits = p.hits[:0]
+	p.hits, p.filtered = p.hits[:0], p.Filter.Text
 	if p.Filter.Text == "" {
 		p.List.n = p.n
+		p.List.Move(0)
 		return
 	}
 	match := p.Match
@@ -254,6 +264,7 @@ func (p *Picker) refilter() {
 		slices.SortStableFunc(p.hits, func(a, b hit) int { return cmp.Compare(b.score, a.score) })
 	}
 	p.List.n = len(p.hits)
+	p.List.Move(0)
 }
 
 func (p *Picker) matches() int {
@@ -272,6 +283,7 @@ func (p *Picker) item(i int) int {
 
 // Index returns the item that the cursor is on, or -1 if nothing matches.
 func (p *Picker) Index() int {
+	p.sync()
 	if i := p.List.Cursor; i >= 0 && i < p.matches() {
 		return p.item(i)
 	}
@@ -281,6 +293,7 @@ func (p *Picker) Index() int {
 // Handle processes the keys of the filter and the list. It leaves Enter to the
 // caller unless a filter is being typed.
 func (p *Picker) Handle(ev Event) bool {
+	p.sync()
 	if p.Typing {
 		switch ev.Key {
 		case KeyEnter:
@@ -393,13 +406,18 @@ func foldPrefix(s, pattern string) int {
 }
 
 func fold(r rune) rune {
-	if r < utf8.RuneSelf {
-		if r >= 'A' && r <= 'Z' {
-			r += 'a' - 'A'
+	if r >= utf8.RuneSelf {
+		// Some letters have more than two forms, so take the first of all.
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < r {
+				r = f
+			}
 		}
-		return r
 	}
-	return unicode.ToLower(r)
+	if r >= 'A' && r <= 'Z' {
+		r += 'a' - 'A'
+	}
+	return r
 }
 
 // boundary reports whether a word begins between two characters.
@@ -434,7 +452,9 @@ type Node struct {
 	Data any  // for use by the program
 }
 
-// Tree shows nodes that can be opened and closed.
+// Tree shows nodes that can be opened and closed. The cursor stays on its node when
+// others come and go. Drawing takes time in proportion to the number of nodes that
+// are not hidden in closed ones, even if they are out of sight.
 type Tree struct {
 	List
 
@@ -443,6 +463,8 @@ type Tree struct {
 
 	roots []*Node
 	rows  []treeRow
+	cur   *Node // what the cursor was on
+	at    int   // and in which row
 }
 
 type treeRow struct {
@@ -486,6 +508,7 @@ func (t *Tree) Draw(v View, roots []*Node) {
 			v.Print(x, 0, Style{}, r.node.Text)
 		}
 	})
+	t.cur, t.at = t.Current(), t.Cursor
 }
 
 // build lists the visible nodes in order.
@@ -494,6 +517,19 @@ func (t *Tree) build() {
 	t.rows = t.rows[:0]
 	t.add(t.roots, 0, -1, 0)
 	t.n = len(t.rows)
+	if t.Cursor == t.at && t.cur != nil && t.Current() != t.cur {
+		t.goTo(t.cur)
+	}
+}
+
+// goTo puts the cursor on a node if it is visible.
+func (t *Tree) goTo(n *Node) {
+	for i := range t.rows {
+		if t.rows[i].node == n {
+			t.Cursor = i
+			return
+		}
+	}
 }
 
 func (t *Tree) add(nodes []*Node, depth, parent int, last uint64) {
@@ -521,6 +557,9 @@ func (t *Tree) Current() *Node {
 // close nodes. A click on the current node does that, too. It leaves Enter to
 // the caller.
 func (t *Tree) Handle(ev Event) bool {
+	if ev.Key == 0 {
+		return false
+	}
 	var clicked *Node // going by what is on the screen
 	if _, y, ok := t.view.Hit(ev); ok && ev.Key == MouseLeft {
 		h, _ := t.List.rows(t.view.H)
@@ -529,6 +568,7 @@ func (t *Tree) Handle(ev Event) bool {
 		}
 	}
 	t.build() // there may have been changes since
+	defer func() { t.cur, t.at = t.Current(), t.Cursor }()
 	if ev.Key == MouseLeft {
 		if clicked == nil {
 			return false
@@ -537,11 +577,7 @@ func (t *Tree) Handle(ev Event) bool {
 			clicked.Open = !clicked.Open && len(clicked.Kids) > 0
 			return true
 		}
-		for i := range t.rows {
-			if t.rows[i].node == clicked {
-				t.Cursor = i
-			}
-		}
+		t.goTo(clicked)
 		return true
 	}
 	n := t.Current()
@@ -587,8 +623,12 @@ type FilePicker struct {
 	hidden  bool
 }
 
-// Reload reads the directory again.
+// Reload reads the directory again. The cursor stays on the same name.
 func (f *FilePicker) Reload() {
+	name := ""
+	if f.dir == f.Dir && f.Cursor >= 0 && f.Cursor < len(f.entries) {
+		name = f.entries[f.Cursor].Name()
+	}
 	f.loaded, f.dir, f.hidden = true, f.Dir, f.Hidden
 	dir := f.Dir
 	if dir == "" {
@@ -608,6 +648,16 @@ func (f *FilePicker) Reload() {
 		return 1
 	})
 	f.n = len(f.entries)
+	f.goTo(name)
+}
+
+func (f *FilePicker) goTo(name string) {
+	for i, e := range f.entries {
+		if e.Name() == name {
+			f.Cursor = i
+		}
+	}
+	f.Move(0)
 }
 
 func (f *FilePicker) load() {
@@ -713,11 +763,7 @@ func (f *FilePicker) Handle(ev Event) bool {
 		}
 		f.Dir, f.Cursor = filepath.Dir(child), 0
 		f.Reload()
-		for i, e := range f.entries {
-			if e.Name() == filepath.Base(child) {
-				f.Cursor = i
-			}
-		}
+		f.goTo(filepath.Base(child))
 	default:
 		return f.List.Handle(ev)
 	}
