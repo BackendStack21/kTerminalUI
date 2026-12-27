@@ -32,8 +32,10 @@ func RuneWidth(r rune) int {
 		return 1
 	case r >= 0x4e00 && r < 0xa000, r >= 0xac00 && r < 0xd7a4:
 		return 2
-	case joins(r), r >= 0x200b && r <= 0x200f, r >= 0x2028 && r <= 0x202e,
-		r >= 0x2060 && r <= 0x206f, r == 0xfeff, r >= 0xfff9 && r <= 0xfffb:
+	case joins(r), r == 0x2028, r == 0x2029, r == 0x2065, r >= 0xe0000 && r <= 0xe0fff,
+		// Format characters, such as those that change the direction of text,
+		// except for the few that are visible.
+		unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.Prepended_Concatenation_Mark, r):
 		return 0
 	}
 	lo, hi := 0, len(wideRunes)
@@ -67,6 +69,8 @@ func pictographic(r rune) bool {
 
 func regional(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
 
+const tabWidth = 4 // without tab stops, so that a tab is as wide anywhere
+
 const maxCluster = 64 // bytes, to keep combining-mark abuse out of the terminal
 
 // next splits the first user-perceived character off s, which must not be
@@ -78,8 +82,13 @@ const maxCluster = 64 // bytes, to keep combining-mark abuse out of the terminal
 func next(s string) (r rune, n, w int) {
 	r, n = utf8.DecodeRuneInString(s)
 	if r < 0x20 || r >= 0x7f && r < 0xa0 {
-		if r == '\t' || r == '\n' || r == '\r' {
+		switch r {
+		case '\t':
+			return ' ', n, tabWidth
+		case '\n':
 			return ' ', n, 1
+		case '\r': // of a CR LF
+			return ' ', n, 0
 		}
 		return utf8.RuneError, n, 1
 	}
@@ -177,12 +186,14 @@ func wrap(s string, w int) (end, resume int) {
 }
 
 // lines is a text split into lines for display. It is only recomputed when the
-// text or the width changes; comparing with the same string takes no time.
+// text or the width changes, and then from the first difference on, so that
+// appending to a long text is fast.
 type lines struct {
-	text  string
-	width int // to wrap at, 0 if long lines are left alone
-	at    []span
-	n     int // number of lines without the breaks added by wrapping
+	text   string
+	width  int // to wrap at, 0 if long lines are left alone
+	at     []span
+	n      int // number of lines without the breaks added by wrapping
+	widest int // width of the widest line, if they are left alone
 }
 
 type span struct {
@@ -192,11 +203,24 @@ type span struct {
 }
 
 func (l *lines) layout(text string, width int) {
-	if l.at != nil && l.text == text && l.width == width {
-		return
+	i, keep := 0, 0
+	if l.at != nil && l.width == width {
+		if l.text == text {
+			return
+		}
+		keep = l.find(commonPrefix(l.text, text))
+		for !l.at[keep].first {
+			keep--
+		}
+		i, l.n = l.at[keep].start, l.at[keep].num
+	} else {
+		l.n = 0
 	}
-	l.text, l.width, l.at, l.n = text, width, l.at[:0], 0
-	for i, first := 0, true; ; {
+	if keep == 0 {
+		l.widest = 0 // otherwise it may be too large, which does no harm
+	}
+	l.text, l.width, l.at = text, width, l.at[:keep]
+	for first := true; ; {
 		end, resume := 0, 0
 		if width > 0 {
 			end, resume = wrap(text[i:], width)
@@ -206,6 +230,9 @@ func (l *lines) layout(text string, width int) {
 			resume = end + 1
 		}
 		l.at = append(l.at, span{i, i + end, l.n, first})
+		if width == 0 {
+			l.widest = max(l.widest, Width(text[i:i+end]))
+		}
 		if first = i+end < len(text) && text[i+end] == '\n'; first {
 			l.n++
 		} else if end == resume && i+end == len(text) {
@@ -214,6 +241,18 @@ func (l *lines) layout(text string, width int) {
 		} // else a space was dropped, which the cursor may be behind
 		i += resume
 	}
+}
+
+func commonPrefix(a, b string) int {
+	const block = 4096
+	i, n := 0, min(len(a), len(b))
+	for i+block <= n && a[i:i+block] == b[i:i+block] {
+		i += block
+	}
+	for i < n && a[i] == b[i] {
+		i++
+	}
+	return i
 }
 
 // find returns the index of the line that offset pos is on.

@@ -73,9 +73,26 @@ left, right := v.Col(0, 2), v.Col(1, 2) // of what remains
 default for everything drawn on it.
 
 **Widgets** hold interface state only and get the data when they draw, so there is
-nothing to synchronise: `List`, `Table` and `Input`, plus the `Box`, `Text`, `Gauge`
-and `Spark` methods of a view. Lists of millions of rows are fine, as only visible
-ones are drawn.
+nothing to synchronise. Lists of millions of rows are fine, as only visible ones are
+drawn. They cover what [Bubbles](https://github.com/charmbracelet/bubbles) offers:
+
+| Bubbles | here | |
+|---|---|---|
+| cursor | `Screen.Cursor` | the terminal's own, in seven shapes |
+| filepicker | `FilePicker` | |
+| help, key | `Help`, `Binding` | |
+| list | `List`, `Picker` | plain, or with a title and fuzzy filter |
+| paginator | `Pager` | |
+| progress | `Progress`, `View.Gauge` | gradient, animation |
+| spinner | `Spinner` | the same twelve presets |
+| stopwatch, timer | `Stopwatch`, `Timer` | |
+| table | `Table` | |
+| textarea | `TextArea` | with selection |
+| textinput | `Input` | suggestions, validation, masking |
+| tree | `Tree` | |
+| viewport | `Viewport` | wrapping, line numbers, search marks |
+
+`Box`, `Text`, `Spark` and `Scrollbar` are methods of a view.
 
 **Goroutines** report back with `t.Post(data)`, which arrives as an `EventUser`.
 Set `Options.Tick` for animation.
@@ -86,23 +103,27 @@ and `t.Suspend()` does what Ctrl+Z should.
 **Tests** need no terminal: draw on `ktui.NewScreen(w, h).View()` and compare
 `String()`.
 
-[`examples/demo`](examples/demo/main.go) uses all of it.
+[`examples/demo`](examples/demo/main.go) is a small process monitor,
+[`examples/gallery`](examples/gallery/main.go) shows every widget.
 
 ## Numbers
 
 A 120x40 frame of 480 coloured fields, redrawn from scratch each time, on a 2.1 GHz
-Xeon with Go 1.27. *Sparse* changes one number per frame, *scroll* moves every row up.
+Xeon with Go 1.27. Times vary by some 20% between runs, the rest does not.
 
 | | kTerminalUI | tcell 3.6 | Bubble Tea 2.4 |
 |---|--:|--:|--:|
-| sparse, time per frame | **16 µs** | 321 µs | 529 µs |
-| scroll, time per frame | **36 µs** | 4114 µs | 1781 µs |
-| sparse, allocations | **0** | 1763 | 5390 |
-| scroll, allocations | **0** | 57970 | 18011 |
-| sparse, bytes sent | **25** | 77 | 28 |
-| scroll, bytes sent | 666 | 15917 | **663** |
-| hello world, stripped | **1.4 MB** | 3.0 MB | 4.2 MB |
-| modules pulled in | **0** | 8 | 17 |
+| **time** when one number changes | **27 µs** | 171 µs | 175 µs |
+| when every row moves up | **34 µs** | 1380 µs | 760 µs |
+| when everything changes | **63 µs** | 1240 µs | 1660 µs |
+| the same with non-ASCII text | **206 µs** | 1780 µs | 2520 µs |
+| **allocations** when one number changes | **0** | 14 | 1099 |
+| when everything changes | **0** | 19810 | 7453 |
+| **bytes sent** when one number changes | **25** | 77 | 28 |
+| when every row moves up | 665 | 15917 | **658** |
+| when everything changes | **14226** | 15909 | 14393 |
+| **hello world**, stripped | **1.4 MB** | 3.0 MB | 4.2 MB |
+| **modules** pulled in | **0** | 8 | 17 |
 
 An empty Go program is 1.2 MB. Bubble Tea is measured at its renderer, fed with
 hand-written escape sequences; Lip Gloss would add to that. Both libraries also do
@@ -122,11 +143,17 @@ signals and posts all wait in one `select(2)`, without a goroutine per source.
 - Flicker-free on terminals with synchronized output.
 - The terminal is restored on return, on panics in the two functions, and on SIGINT,
   SIGTERM and SIGHUP. A panic in another goroutine cannot be caught.
-- Printing untrusted text is safe: control characters never reach the terminal.
+- Printing untrusted text is safe: control characters, and those that change the
+  direction of text, never reach the terminal. A tab becomes four spaces.
 
-The renderer is tested against an emulator and against tmux with random frames, and
-the renderer, input decoder and widgets are fuzzed. See `go test -list .`
+## Tests
 
-Not included: Windows, inline (non-full-screen) mode, multi-line editing, right-to-left
-text. A terminal that draws an emoji sequence wider than two columns may show remains
-next to it until that part is redrawn.
+- Random frames are compared cell by cell with a strict terminal emulator, one variant
+  of which disagrees about the width of emoji, and with tmux.
+- `Fuzz*Contract` checks the promises in the documentation, taken literally. Other
+  fuzz targets compare the editor with a naive model, and the renderer with the emulator.
+- Terminal handling runs on real pseudo-terminals, on Linux and macOS.
+
+Not included: Windows, inline (non-full-screen) mode, right-to-left text, and escape
+sequences in text (use styles). A terminal that draws an emoji sequence wider than two
+columns may show remains next to it until that part is redrawn.

@@ -3,9 +3,11 @@ package ktui
 import (
 	"errors"
 	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -283,10 +285,21 @@ func TestInputExtras(t *testing.T) {
 	if in.Err == nil {
 		t.Error("not checked")
 	}
-	in = Input{Text: "secret", Mask: -1}
+	in.Limit = 6
+	if press1(in.Handle, 'a', 'p', KeyTab); in.Text != "apple" {
+		t.Errorf("%q", in.Text) // Apricot would be too long
+	}
+	in = Input{Text: "two words", Mask: -1}
 	s.Clear()
 	in.Draw(s.View(), true)
 	snapshot(t, s, "")
+	in.Pos = len(in.Text) // where the words begin must not show
+	if press1(in.Handle, Ctrl|KeyLeft); in.Pos != 0 {
+		t.Error("at", in.Pos)
+	}
+	if press1(in.Handle, KeyEnd, Ctrl|'w'); in.Text != "" {
+		t.Errorf("%q", in.Text)
+	}
 }
 
 func TestViewport(t *testing.T) {
@@ -315,7 +328,31 @@ func TestViewport(t *testing.T) {
 	p.Wrap = true
 	show("1 alpha\n2 beta is a\n  long line")
 
+	p = Viewport{Wrap: true, Style: func(line int) Style { return Style{Bg: Color(line%2) * Red} }}
+	s.Resize(6, 2)
+	show("alpha\nbeta")
+	for i, want := range []Color{0, Red} {
+		if got := s.back[i*s.W].Bg; got != want {
+			t.Errorf("background of line %d is %x", i, got)
+		}
+	}
+	p.Top = 5 // gamma, which has to stay there
+	s.Resize(9, 2)
+	if show("gamma\ndelta"); p.Lines() != 6 {
+		t.Error("lines", p.Lines())
+	}
+	s.Resize(12, 3)
+
 	log := Viewport{Follow: true}
+	log.Draw(s.View(), "x\ny\nz\n1\n2")
+	log.Highlight([][]int{{0, 1}, {2, 3}}) // is more important than following
+	log.Next(1)
+	log.Draw(s.View(), "x\ny\nz\n1\n2")
+	if cur, n := log.Highlighted(); log.Top > 1 || cur != 1 || n != 2 {
+		t.Error("highlight is not visible", log.Top, cur, n)
+	}
+
+	log = Viewport{Follow: true}
 	text = "1\n2\n3\n4"
 	log.Draw(s.View(), text)
 	text += "\n5"
@@ -333,10 +370,11 @@ func TestPicker(t *testing.T) {
 	s := NewScreen(20, 5)
 	items := []string{"main.go", "Makefile", "go.mod", "domain", "README"}
 	p := Picker{Title: "Files", Items: "files"}
+	p.Update(len(items), func(i int) string { return items[i] })
 	show := func(want string) {
 		t.Helper()
 		s.Clear()
-		p.Draw(s.View(), len(items), func(i int) string { return items[i] }, nil)
+		p.Draw(s.View(), nil)
 		snapshot(t, s, want)
 	}
 	show("Files\n5 files\nmain.go            ┃\nMakefile           ┃\ngo.mod             │")
@@ -355,6 +393,15 @@ func TestPicker(t *testing.T) {
 		t.Error("picked", p.Index())
 	}
 	show("/ z\n0 of 5 files")
+	items = items[:2]
+	p.Update(len(items), p.text)
+	press1(p.Handle, KeyBackspace, 'm')
+	show("/ m\n2 of 2 files\nmain.go\nMakefile")
+	p.InOrder, p.Match = true, func(_, text string) (int, bool) { return 0, text != "main.go" }
+	press1(p.Handle, 'x')
+	if p.Index() != 1 {
+		t.Error("custom match", p.Index())
+	}
 }
 
 func TestFuzzy(t *testing.T) {
@@ -395,6 +442,16 @@ func TestTree(t *testing.T) {
 		t.Error("at", n.Text)
 	}
 	show("▾ a\n├ ▾ b\n│ ├   c\n│ ╰   d\n╰   e\n  f")
+	click := Event{Kind: EventMouse, Key: MouseLeft, X: 5, Y: 5}
+	roots[0].Kids = roots[0].Kids[:1] // f is still shown in the row that was clicked
+	if !tr.Handle(click) || tr.Current().Text != "f" {
+		t.Error("clicked", tr.Current().Text)
+	}
+	roots[0].Kids = append(roots[0].Kids, &Node{Text: "e"})
+	press1(tr.Handle, KeyUp, KeyUp)
+	tr.Row = func(v View, n *Node) { v.PrintRight(0, Style{}, n.Text) }
+	show("▾              a\n├ ▾            b\n│ ├            c\n│ ╰            d\n╰              e\n               f")
+	tr.Row = nil
 	press1(tr.Handle, KeyLeft, KeyLeft, KeyLeft, ' ')
 	show("▸ a\n  f")
 	tr.Draw(s.View(), nil)
@@ -436,6 +493,11 @@ func TestFilePicker(t *testing.T) {
 	press1(f.Handle, KeyLeft)
 	if f.Dir != dir || f.Path() != filepath.Join(dir, "sub") {
 		t.Error("at", f.Dir, f.Path())
+	}
+	f.Ext = []string{".go", ".TAR.gz"}
+	f.Dirs = false
+	if !f.allowed("x.tar.GZ") || f.allowed("x.gz") {
+		t.Error("extensions")
 	}
 	f.Dirs = true
 	press1(f.Handle, ' ')
@@ -532,6 +594,73 @@ func TestTimeWidgets(t *testing.T) {
 func TestVi(t *testing.T) {
 	if Vi(key('j')).Key != KeyDown || Vi(key('x')).Key != 'x' {
 		t.Error("Vi")
+	}
+}
+
+// TestShrink changes the data of widgets between frames.
+func TestShrink(t *testing.T) {
+	s := NewScreen(10, 3)
+	ta := TextArea{Text: "one\ntwo"}
+	ta.Select(0, 7)
+	ta.Text = "o"
+	if line, col := ta.Cursor(); ta.Selected() != "o" || line != 0 || col != 1 {
+		t.Error(ta.Selected(), line, col)
+	}
+	ta.Draw(s.View(), true)
+	if ta.Handle(Event{Kind: EventMouse, Key: MouseDrag, X: 0}) || ta.Handle(Event{Kind: EventMouse, Key: MouseRelease}) {
+		t.Error("a drag that began elsewhere was handled")
+	}
+	ta.Select(0, 0)
+	if press1(ta.Handle, KeyRight); ta.Pos != 1 {
+		t.Error("an empty selection swallows Right")
+	}
+	ta.Text, ta.Pos = "a\tb\r\nc", 2
+	if _, col := ta.Cursor(); col != 1+tabWidth {
+		t.Error("column after a tab is", col)
+	}
+	s.Clear()
+	ta.Draw(s.View(), true)
+	snapshot(t, s, "a    b\nc")
+}
+
+func TestPrintFit(t *testing.T) {
+	s := NewScreen(5, 5)
+	for y, text := range []string{"hello", "hello!", "世界!", "世界人", ""} {
+		s.View().PrintFit(0, y, Style{}, text)
+	}
+	snapshot(t, s, "hello\nhell…\n世界!\n世界…")
+	s = NewScreen(3, 1)
+	s.View().Spark(Style{}, []float64{1, math.NaN(), 2}, 0)
+	if got := s.String(); !strings.Contains(got, "█") {
+		t.Errorf("NaN spoils the scale: %q", got)
+	}
+}
+
+// TestIncrementalLayout compares it with starting over.
+func TestIncrementalLayout(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	parts := []string{"a", " ", "\n", "word ", "\r\n", "世界", "\t", "e\u0301", "\u0301", "a long line that has to be wrapped", "\n\n", "\xff"}
+	for i := 0; i < 3000; i++ {
+		var l lines
+		text, width := "", r.Intn(12)
+		for k := 0; k < 12; k++ {
+			i := r.Intn(len(text) + 1)
+			j := i + r.Intn(len(text)-i+1)
+			switch add := parts[r.Intn(len(parts))]; r.Intn(4) {
+			case 0:
+				text = text[:i] + add + text[j:]
+			case 1:
+				text = text[:i] + add + text[i:]
+			default:
+				text += add
+			}
+			l.layout(text, width)
+			var want lines
+			want.layout(text, width)
+			if !slices.Equal(l.at, want.at) || l.n != want.n || l.widest < want.widest {
+				t.Fatalf("%q at %d:\n%v\n%v", text, width, l, want)
+			}
+		}
 	}
 }
 

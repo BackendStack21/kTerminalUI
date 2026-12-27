@@ -42,7 +42,9 @@ func (v View) Spark(st Style, data []float64, top float64) {
 	}
 	if top <= 0 {
 		for _, d := range data {
-			top = max(top, d)
+			if d > top { // unlike max this ignores NaN
+				top = d
+			}
 		}
 	}
 	for x, d := range data {
@@ -199,7 +201,8 @@ func (s *Stopwatch) Elapsed() time.Duration {
 	return s.before + time.Since(s.since)
 }
 
-// Timer is a [Stopwatch] that counts down.
+// Timer is a [Stopwatch] that counts down. It keeps running when the time is over,
+// so check Done, for example on every EventTick.
 type Timer struct {
 	Stopwatch
 	Timeout time.Duration
@@ -211,7 +214,7 @@ func (t *Timer) Left() time.Duration { return max(t.Timeout-t.Elapsed(), 0) }
 // Done reports whether the time is over.
 func (t *Timer) Done() bool { return t.Left() == 0 }
 
-// Pager divides items into pages.
+// Pager divides items into pages. Call Bounds first, to tell it how many there are.
 type Pager struct {
 	Page    int // counting from 0
 	PerPage int // 0 means 10
@@ -346,6 +349,9 @@ func (h Help) Draw(v View, groups ...[]Binding) {
 			if keys+text == 0 {
 				continue
 			}
+			if x > 0 && x+keys+1+text > v.W {
+				return
+			}
 			for _, b := range g {
 				if !b.Disabled {
 					v.Print(x, y, h.Key, b.label())
@@ -379,7 +385,8 @@ func (h Help) Draw(v View, groups ...[]Binding) {
 
 // Vi translates the movement keys of vi to those that the widgets understand, for
 // example list.Handle(ktui.Vi(ev)). The same technique serves for any other key
-// bindings.
+// bindings. Do not use it while the user is typing text, such as when Picker.Typing
+// is set.
 func Vi(ev Event) Event {
 	switch ev.Key {
 	case 'h':

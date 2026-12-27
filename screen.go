@@ -52,6 +52,8 @@ const (
 	Blink
 	Reverse
 	Strike
+
+	allAttrs Attr = 1<<iota - 1
 )
 
 // Style is how a cell looks. The zero value is plain text.
@@ -156,7 +158,6 @@ func (s *Screen) Resize(w, h int) {
 func (s *Screen) Repaint() {
 	s.repaint = true
 	s.shownX, s.shownY = 0, 0
-	s.shape = CursorDefault
 }
 
 // Clear blanks the drawing buffer and hides the cursor, ready for a new frame.

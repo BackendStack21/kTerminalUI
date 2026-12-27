@@ -168,9 +168,8 @@ func viewport() tab {
 func picker() tab {
 	items := strings.Fields(strings.NewReplacer(",", "", ".", "").Replace(poem))
 	p := ktui.Picker{Title: "Words", Items: "words"}
-	return tab{"picker", func(v ktui.View) {
-		p.Draw(v, len(items), func(i int) string { return items[i] }, nil)
-	}, p.Handle, []ktui.Binding{ktui.Bind("filter", '/')}}
+	p.Update(len(items), func(i int) string { return items[i] })
+	return tab{"picker", func(v ktui.View) { p.Draw(v, nil) }, p.Handle, []ktui.Binding{ktui.Bind("filter", '/')}}
 }
 
 func table() tab {

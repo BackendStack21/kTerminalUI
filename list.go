@@ -1,6 +1,7 @@
 package ktui
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +14,7 @@ import (
 // List is a scrolling list with a cursor. Only visible rows are drawn, so it can
 // be of any length.
 type List struct {
-	Cursor int   // the current row
+	Cursor int   // the current row, limited to those there were at the last Draw
 	Sel    Style // of the current row, zero means Reverse
 	Height int   // lines per row, 0 means 1
 
@@ -173,12 +174,18 @@ func (t *Table) each(row View, f func(v View, col int)) {
 // Picker is a [List] with a title and a filter. Typing / starts filtering, Enter
 // returns to the list and Esc removes the filter. Matching is fuzzy and the best
 // matches come first.
+//
+// Unlike other widgets it is told about its data only when that changes, by means
+// of Update, because filtering a lot of items takes time.
 type Picker struct {
 	Title  string
 	Items  string // what to call the items in the status line, such as "files"
 	List   List   // of the matching items
 	Filter Input
 	Typing bool // whether keys go to the filter
+
+	Match   func(pattern, text string) (score int, ok bool) // nil means Fuzzy
+	InOrder bool                                            // do not sort by score
 
 	hits []hit
 	n    int
@@ -187,11 +194,15 @@ type Picker struct {
 
 type hit struct{ item, score int }
 
-// Draw shows those of n items that match the filter. Text returns what to match,
-// and to show unless row is set, which then draws the item instead.
-func (p *Picker) Draw(v View, n int, text func(i int) string, row func(v View, i int)) {
+// Update sets the number of items and the function that returns the text of one.
+// Call it before the first Draw and at once whenever the items change.
+func (p *Picker) Update(n int, text func(i int) string) {
 	p.n, p.text = n, text
 	p.refilter()
+}
+
+// Draw shows the matching items: their text, or if row is set, whatever it draws.
+func (p *Picker) Draw(v View, row func(v View, i int)) {
 	head := v.CutTop(1)
 	if p.Typing || p.Filter.Text != "" {
 		head.CutLeft(2).Print(0, 0, Style{Attr: Bold}, "/")
@@ -208,15 +219,18 @@ func (p *Picker) Draw(v View, n int, text func(i int) string, row func(v View, i
 		x = status.Print(0, 0, Style{Attr: Dim}, strconv.Itoa(len(p.hits)))
 		x = status.Print(x, 0, Style{Attr: Dim}, " of ")
 	}
-	x = status.Print(x, 0, Style{Attr: Dim}, strconv.Itoa(n))
+	x = status.Print(x, 0, Style{Attr: Dim}, strconv.Itoa(p.n))
 	status.Print(x+1, 0, Style{Attr: Dim}, items)
 
 	p.List.Draw(v, p.matches(), func(v View, i int) {
 		i = p.item(i)
-		if row != nil {
+		switch {
+		case row != nil:
 			row(v, i)
-		} else {
-			v.PrintMatch(0, 0, Style{}, Style{Attr: Underline | Bold}, text(i), p.Filter.Text)
+		case p.Match != nil:
+			v.PrintFit(0, 0, Style{}, p.text(i))
+		default:
+			v.PrintMatch(0, 0, Style{}, Style{Attr: Underline | Bold}, p.text(i), p.Filter.Text)
 		}
 	})
 }
@@ -227,12 +241,18 @@ func (p *Picker) refilter() {
 		p.List.n = p.n
 		return
 	}
+	match := p.Match
+	if match == nil {
+		match = Fuzzy
+	}
 	for i := 0; i < p.n; i++ {
-		if score, ok := Fuzzy(p.Filter.Text, p.text(i)); ok {
+		if score, ok := match(p.Filter.Text, p.text(i)); ok {
 			p.hits = append(p.hits, hit{i, score})
 		}
 	}
-	slices.SortStableFunc(p.hits, func(a, b hit) int { return b.score - a.score })
+	if !p.InOrder {
+		slices.SortStableFunc(p.hits, func(a, b hit) int { return cmp.Compare(b.score, a.score) })
+	}
 	p.List.n = len(p.hits)
 }
 
@@ -417,6 +437,10 @@ type Node struct {
 // Tree shows nodes that can be opened and closed.
 type Tree struct {
 	List
+
+	// Row, if set, draws a node in place of its Text.
+	Row func(v View, n *Node)
+
 	roots []*Node
 	rows  []treeRow
 }
@@ -455,7 +479,12 @@ func (t *Tree) Draw(v View, roots []*Node) {
 			}
 		}
 		x = v.Print(x, 0, line, mark)
-		v.Print(x, 0, Style{}, r.node.Text)
+		if t.Row != nil {
+			v.CutLeft(x)
+			t.Row(v, r.node)
+		} else {
+			v.Print(x, 0, Style{}, r.node.Text)
+		}
 	})
 }
 
@@ -492,7 +521,29 @@ func (t *Tree) Current() *Node {
 // close nodes. A click on the current node does that, too. It leaves Enter to
 // the caller.
 func (t *Tree) Handle(ev Event) bool {
-	t.build() // it may have changed since it was drawn
+	var clicked *Node // going by what is on the screen
+	if _, y, ok := t.view.Hit(ev); ok && ev.Key == MouseLeft {
+		h, _ := t.List.rows(t.view.H)
+		if i := t.top + y/h; i < len(t.rows) {
+			clicked = t.rows[i].node
+		}
+	}
+	t.build() // there may have been changes since
+	if ev.Key == MouseLeft {
+		if clicked == nil {
+			return false
+		}
+		if clicked == t.Current() {
+			clicked.Open = !clicked.Open && len(clicked.Kids) > 0
+			return true
+		}
+		for i := range t.rows {
+			if t.rows[i].node == clicked {
+				t.Cursor = i
+			}
+		}
+		return true
+	}
 	n := t.Current()
 	if n == nil {
 		return t.List.Handle(ev)
@@ -515,12 +566,6 @@ func (t *Tree) Handle(ev Event) bool {
 	case ' ':
 		n.Open = !n.Open && len(n.Kids) > 0
 		return true
-	case MouseLeft:
-		if used := t.List.Handle(ev); !used || t.Current() != n {
-			return used
-		}
-		n.Open = !n.Open && len(n.Kids) > 0
-		return true
 	}
 	return t.List.Handle(ev)
 }
@@ -528,11 +573,11 @@ func (t *Tree) Handle(ev Event) bool {
 // FilePicker lets the user walk through directories and choose a file.
 type FilePicker struct {
 	Dir    string   // the directory shown, "" is the current one
-	Ext    []string // extensions that can be picked such as ".go", none means any
+	Ext    []string // endings that can be picked such as ".go", none means any
 	Dirs   bool     // pick directories, with Space, instead of files
 	Hidden bool     // show names that begin with a dot
 
-	Picked string // set by Handle when the user picks something
+	Picked string // set by Handle when the user picks something, clear it yourself
 	Err    error  // why the directory could not be read
 
 	List
@@ -567,6 +612,9 @@ func (f *FilePicker) Reload() {
 
 func (f *FilePicker) load() {
 	if !f.loaded || f.dir != f.Dir || f.hidden != f.Hidden {
+		if f.loaded && f.dir != f.Dir {
+			f.Cursor = 0
+		}
 		f.Reload()
 	}
 }
@@ -625,7 +673,9 @@ func (f *FilePicker) isDir(i int) bool {
 }
 
 func (f *FilePicker) allowed(name string) bool {
-	return !f.Dirs && (len(f.Ext) == 0 || slices.Contains(f.Ext, filepath.Ext(name)))
+	return !f.Dirs && (len(f.Ext) == 0 || slices.ContainsFunc(f.Ext, func(ext string) bool {
+		return strings.HasSuffix(strings.ToLower(name), strings.ToLower(ext))
+	}))
 }
 
 // Path returns the path of the entry that the cursor is on, or "".

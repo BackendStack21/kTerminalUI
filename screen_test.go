@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -20,7 +21,8 @@ type emulator struct {
 	attr      [10]bool
 	curOn     bool
 	syncDepth int
-	lo, hi    int // scrolling region
+	lo, hi    int  // scrolling region
+	old       bool // knows no emoji sequences and no recent version of Unicode
 }
 
 func newEmulator(t testing.TB, w, h int) *emulator {
@@ -41,7 +43,17 @@ func (e *emulator) pen() string {
 	return s
 }
 
+// narrows reports whether an old terminal draws g in one column. This does not
+// share code with what is tested.
+func narrows(g string) bool {
+	r, _ := utf8.DecodeRuneInString(g)
+	return strings.ContainsRune(g, 0xfe0f) || r >= 0x2300 && r < 0x2e80 || r >= 0x4dc0 && r < 0x4e00 || r >= 0x1d300 && r < 0x1d380
+}
+
 func (e *emulator) put(g string, w int) {
+	if e.old && narrows(g) {
+		w = 1
+	}
 	if e.x+w > e.w || e.y >= e.h {
 		e.t.Fatalf("printing %q at %d,%d outside of %dx%d", g, e.x, e.y, e.w, e.h)
 	}
@@ -78,7 +90,7 @@ func (e *emulator) write(out string) {
 		default:
 			r, n, w := next(out)
 			if raw, _ := utf8.DecodeRuneInString(out); w == 0 || r == ' ' && raw != ' ' ||
-				raw < 0xa0 && raw >= 0x7f || !utf8.ValidString(out[:n]) {
+				raw < 0xa0 && raw >= 0x7f || unicode.Is(unicode.Bidi_Control, raw) || raw == 0x180e || raw >= 0xe0000 || !utf8.ValidString(out[:n]) {
 				e.t.Fatalf("stray %q", out[:n])
 			}
 			e.put(out[:n], w)
@@ -122,10 +134,13 @@ func (e *emulator) csi(params string, final byte) {
 		if e.lo < 0 || e.lo >= e.hi || e.hi > e.h {
 			e.t.Fatalf("bad region %q", params)
 		}
-	case final == 'S' || final == 'T':
+	case final == 'M' || final == 'L':
+		if e.y != e.lo || e.x != 0 {
+			e.t.Fatalf("scrolling from %d,%d", e.x, e.y)
+		}
 		for ; p[0] > 0; p[0]-- {
 			from, to, fill := (e.lo+1)*e.w, e.lo*e.w, (e.hi-1)*e.w
-			if final == 'T' {
+			if final == 'L' {
 				from, to, fill = to, from, to
 			}
 			n := (e.hi - e.lo - 1) * e.w
@@ -197,6 +212,9 @@ func (e *emulator) check(s *Screen) {
 		switch {
 		case c.r == tail:
 			want = ""
+			if e.old && narrows(e.text[i-1]) {
+				want = " "
+			}
 		case c.r >= clusterLo:
 			want = s.clusters[c.r-clusterLo]
 		case c.r > 0:
@@ -214,11 +232,12 @@ func (e *emulator) check(s *Screen) {
 var samples = []string{
 	"hello", "a b  c", "世界", "é", "e\u0301x", "👩‍👩‍👧‍👦", "🇩🇪🇫🇷", "❤️", "👍🏽!", "\x1b[31mred", "\xff\xfe", "", "   ",
 	"─│┌", "x\u202ey", "\u0301", "한국어", "ᄒ\u1161\u11ab", "a\tb\nc", "🏴\U000e0067\U000e0062\U000e007f", "\u009b1m", "1️⃣", "\x9b\u0301[31m",
+	"☰ menu", "⚠️  disk", "䷀", "a\u061cb\u180e", "\U000e0001x\U0001d173",
 }
 
 func randomStyle(r *rand.Rand) Style {
 	colors := []Color{0, 0, Red, BrightBlue, Index(200), RGB(0x123456), RGB(0xffffff)}
-	return Style{colors[r.Intn(len(colors))], colors[r.Intn(len(colors))], Attr(r.Intn(128) & r.Intn(128))}
+	return Style{colors[r.Intn(len(colors))], colors[r.Intn(len(colors))], Attr(r.Intn(128)&r.Intn(128) | r.Intn(2)<<9)}
 }
 
 // TestRender draws random frames and verifies that applying only the differences
@@ -230,6 +249,7 @@ func TestRender(t *testing.T) {
 		s := NewScreen(w, h)
 		s.Colors = Colors(r.Intn(4))
 		e := newEmulator(t, w, h)
+		e.old = seed%2 == 0
 		for frame := 0; frame < 30; frame++ {
 			if r.Intn(4) == 0 {
 				s.Clear()
@@ -248,7 +268,9 @@ func TestRender(t *testing.T) {
 				case 0:
 					v = v.Paint(st)
 				case 1:
-					v = v.Box(Rounded, st, samples[r.Intn(len(samples))])
+					b := Rounded
+					b[r.Intn(6)] = []rune{'x', 0x1b, 0x9b, 0x110000, -1, '世', 0x301}[r.Intn(7)]
+					v = v.Box(b, st, samples[r.Intn(len(samples))])
 				case 2:
 					v.Text(st, strings.Join(samples[:r.Intn(len(samples))], " "), r.Intn(3))
 				case 3:

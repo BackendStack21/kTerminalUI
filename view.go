@@ -71,12 +71,14 @@ func (v *View) CutRight(n int) View {
 
 // Row returns the i-th of n rows of equal height that together fill v.
 func (v View) Row(i, n int) View {
+	n = max(n, 1)
 	y := v.H * i / n
 	return v.Sub(0, y, v.W, v.H*(i+1)/n-y)
 }
 
 // Col returns the i-th of n columns of equal width that together fill v.
 func (v View) Col(i, n int) View {
+	n = max(n, 1)
 	x := v.W * i / n
 	return v.Sub(x, 0, v.W*(i+1)/n-x, v.H)
 }
@@ -106,8 +108,7 @@ func (v View) Paint(st Style) View {
 
 // Set draws a single character.
 func (v View) Set(x, y int, st Style, r rune) {
-	if uint(x) < uint(v.W) && uint(y) < uint(v.H) &&
-		(r > ' ' && r < 0x7f || r >= 0xa0 && utf8.ValidRune(r) && RuneWidth(r) == 1) {
+	if uint(x) < uint(v.W) && uint(y) < uint(v.H) && single(r) {
 		v.over(y, x, x+1)[0] = cell{r, v.mix(st)}
 		return
 	}
@@ -115,12 +116,17 @@ func (v View) Set(x, y int, st Style, r rune) {
 	v.Print(x, y, st, string(b[:utf8.EncodeRune(b[:], r)]))
 }
 
+// single reports whether r is visible, harmless and one column wide.
+func single(r rune) bool {
+	return r > ' ' && r < 0x7f || r >= 0xa0 && utf8.ValidRune(r) && RuneWidth(r) == 1
+}
+
 // Print draws s on row y starting at column x, which may be negative, and
 // returns the column after the last character drawn. Text outside of v is
 // clipped.
 //
 // Any string is safe to print. Control characters and invalid UTF-8 never reach
-// the terminal; tabs and line breaks become spaces.
+// the terminal; a tab takes up four columns and a line feed one.
 func (v View) Print(x, y int, st Style, s string) int {
 	if uint(y) >= uint(v.H) || v.W == 0 {
 		return x
@@ -158,6 +164,15 @@ func (v View) Print(x, y int, st Style, s string) int {
 		if w == 0 {
 			continue
 		}
+		if w > 2 { // a tab
+			for end := x + w; x < end; x++ {
+				if x >= 0 && x < len(row) {
+					v.s.split(at+x, at+x+1)
+					row[x] = space
+				}
+			}
+			continue
+		}
 		if x+w > 0 {
 			lo, hi := max(x, 0), min(x+w, len(row))
 			v.s.split(at+lo, at+hi)
@@ -189,6 +204,16 @@ func asciiPrefix(s string) int {
 	return len(s)
 }
 
+// PrintFit is like Print, but if s does not fit it ends in an ellipsis.
+func (v View) PrintFit(x, y int, st Style, s string) int {
+	end := v.Print(x, y, st, s)
+	if end < v.W || x >= v.W || x+Width(s) <= v.W {
+		return end
+	}
+	v.Set(v.W-1, y, st, '…')
+	return end
+}
+
 // PrintRight draws s so that it ends at the right edge of row y.
 func (v View) PrintRight(y int, st Style, s string) { v.Print(v.W-Width(s), y, st, s) }
 
@@ -211,7 +236,8 @@ func (v View) Text(st Style, s string, skip int) int {
 }
 
 // Border holds the characters of a box: horizontal and vertical line, then the
-// top left, top right, bottom left and bottom right corners.
+// top left, top right, bottom left and bottom right corners. Characters that are not
+// one column wide are left blank.
 type Border [6]rune
 
 var (
@@ -227,6 +253,11 @@ var (
 func (v View) Box(b Border, st Style, title string) View {
 	if v.W < 2 || v.H < 2 {
 		return View{}
+	}
+	for i := range b {
+		if !single(b[i]) {
+			b[i] = 0
+		}
 	}
 	mixed := v.mix(st)
 	r, bot := v.W-1, v.H-1
@@ -273,7 +304,7 @@ func (v View) mix(st Style) Style {
 	if st.Bg == 0 {
 		st.Bg = v.base.Bg
 	}
-	st.Attr |= v.base.Attr
+	st.Attr = (st.Attr | v.base.Attr) & allAttrs
 	return st
 }
 

@@ -60,6 +60,32 @@ func scroll() scene {
 	return s
 }
 
+// change replaces every field in every frame.
+func change() scene {
+	s := make(scene, 10)
+	for f := range s {
+		for y := range s[f] {
+			for x := range s[f][y] {
+				s[f][y][x] = field{fmt.Sprintf("%-10s", "w"+strconv.Itoa((f*height+y)*7919*(x+1)%100000)), uint32(0x406080 + (f+x)%8*0x101010), (f+x)%4 == 0}
+			}
+		}
+	}
+	return s
+}
+
+// accents is like change, but without a run of ASCII characters anywhere.
+func accents() scene {
+	s := change()
+	for f := range s {
+		for y := range s[f] {
+			for x := range s[f][y] {
+				s[f][y][x].text = strings.NewReplacer("w", "é", "1", "ü", "3", "ñ", "5", "ж", "7", "λ", " ", "·").Replace(s[f][y][x].text)
+			}
+		}
+	}
+	return s
+}
+
 type countWriter struct{ n int }
 
 func (w *countWriter) Write(b []byte) (int, error) { w.n += len(b); return len(b), nil }
@@ -67,6 +93,8 @@ func (w *countWriter) Write(b []byte) (int, error) { w.n += len(b); return len(b
 func run(b *testing.B, draw func(b *testing.B, s scene)) {
 	b.Run("sparse", func(b *testing.B) { draw(b, sparse()) })
 	b.Run("scroll", func(b *testing.B) { draw(b, scroll()) })
+	b.Run("change", func(b *testing.B) { draw(b, change()) })
+	b.Run("accents", func(b *testing.B) { draw(b, accents()) })
 }
 
 func BenchmarkKTerminalUI(b *testing.B) {
@@ -134,7 +162,7 @@ func BenchmarkTcell(b *testing.B) {
 				x := 0
 				for _, f := range &s[i%len(s)][y] {
 					scr.PutStrStyled(x, y, f.text, tcell.StyleDefault.Foreground(color.NewHexColor(int32(f.rgb))).Bold(f.bold))
-					x += len(f.text)
+					x += 10
 				}
 			}
 			scr.Show()

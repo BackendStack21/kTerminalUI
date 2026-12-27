@@ -1,4 +1,4 @@
-// Demo shows every widget in a small process monitor with made-up data.
+// Demo is a small process monitor with made-up data.
 package main
 
 import (

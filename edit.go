@@ -21,6 +21,9 @@ func (e *editor) handle(ev Event) bool {
 		return true
 	}
 	to := -1
+	if e.anchor == e.pos {
+		e.anchor = -1 // nothing is selected
+	}
 	switch ev.Key &^ Shift {
 	case KeyLeft, Ctrl | 'b':
 		to = e.left()
@@ -94,6 +97,21 @@ func (e *editor) handle(ev Event) bool {
 		e.insert(string(r))
 	}
 	return true
+}
+
+// snap returns the offset nearest to pos that is in s and not inside of a rune, as
+// programs may set any.
+func snap(s string, pos int) int {
+	pos = min(max(pos, 0), len(s))
+	for i := pos - 1; i >= 0 && i > pos-utf8.UTFMax; i-- {
+		if utf8.RuneStart(s[i]) {
+			if _, n := utf8.DecodeRuneInString(s[i:]); i+n > pos {
+				return i
+			}
+			break
+		}
+	}
+	return pos
 }
 
 // move puts the cursor at an offset, extending the selection if asked to.
@@ -249,7 +267,7 @@ type Input struct {
 func (in *Input) Draw(v View, focus bool) {
 	v = v.Sub(0, 0, v.W, 1).Paint(in.Style)
 	in.view = v
-	in.Pos = min(max(in.Pos, 0), len(in.Text))
+	in.Pos = snap(in.Text, in.Pos)
 	text, before := in.masked(in.Text), in.masked(in.Text[:in.Pos])
 	at := Width(before)
 	in.off = max(min(in.off, at, Width(text)-v.W+1), at-v.W+1, 0)
@@ -310,14 +328,15 @@ func (in *Input) suggestion(d int) string {
 }
 
 func (in *Input) completes(s string) bool {
-	return len(s) > len(in.Text) && strings.EqualFold(s[:len(in.Text)], in.Text)
+	return len(s) > len(in.Text) && strings.EqualFold(s[:len(in.Text)], in.Text) &&
+		(in.Limit <= 0 || utf8.RuneCountInString(s) <= in.Limit)
 }
 
 // Handle processes typing, pasting, clicks and the usual editing keys. It leaves
 // Enter and Esc to the caller, and unless there is a suggestion also Tab, Up and
 // Down.
 func (in *Input) Handle(ev Event) bool {
-	in.Pos = min(max(in.Pos, 0), len(in.Text))
+	in.Pos = snap(in.Text, in.Pos)
 	if ev.Kind == EventMouse {
 		x, _, ok := in.view.Hit(ev)
 		if !ok || ev.Key != MouseLeft {
@@ -344,6 +363,20 @@ func (in *Input) Handle(ev Event) bool {
 			return true
 		case KeyDown:
 			in.suggestion(1)
+			return true
+		}
+	}
+	if in.Mask != 0 { // do not give away where words begin
+		switch ev.Key &^ Shift {
+		case Ctrl | KeyLeft, Alt | KeyLeft, Alt | 'b':
+			ev.Key = KeyHome
+		case Ctrl | KeyRight, Alt | KeyRight, Alt | 'f':
+			ev.Key = KeyEnd
+		case Ctrl | 'w', Alt | KeyBackspace, Ctrl | KeyBackspace:
+			ev.Key = Ctrl | 'u'
+		case Alt | 'd', Ctrl | KeyDelete, Alt | KeyDelete:
+			ev.Key = Ctrl | 'k'
+		case Alt | 'u', Alt | 'l', Alt | 'c':
 			return true
 		}
 	}
@@ -375,6 +408,7 @@ type TextArea struct {
 	Numbers bool // show line numbers
 
 	anchor int // the other end of the selection plus 1, 0 if there is none
+	drag   bool
 	column int // where Up and Down try to stay plus 1, 0 if not moving
 	top    int
 	lines  lines
@@ -413,9 +447,22 @@ func (t *TextArea) Draw(v View, focus bool) {
 
 // layout brings the wrapped lines up to date with the text.
 func (t *TextArea) layout() {
-	t.Pos = min(max(t.Pos, 0), len(t.Text))
-	t.anchor = min(t.anchor, len(t.Text)+1)
+	t.clamp()
 	t.lines.layout(t.Text, max(t.view.W-1, 1)) // the cursor may be at the end
+}
+
+// clamp accounts for the program having changed Text or Pos.
+func (t *TextArea) clamp() {
+	t.Pos = snap(t.Text, t.Pos)
+	if t.anchor > 0 {
+		t.anchor = snap(t.Text, t.anchor-1) + 1
+	}
+}
+
+// Lines returns the number of lines after wrapping to the width last drawn at.
+func (t *TextArea) Lines() int {
+	t.layout()
+	return len(t.lines.at)
 }
 
 // col returns the cursor's column on its line.
@@ -423,6 +470,7 @@ func (t *TextArea) col(line int) int { return Width(t.Text[t.lines.at[line].star
 
 // Selection returns the selected range of Text, which may be empty.
 func (t *TextArea) Selection() (from, to int) {
+	t.clamp()
 	if t.anchor == 0 {
 		return t.Pos, t.Pos
 	}
@@ -431,8 +479,7 @@ func (t *TextArea) Selection() (from, to int) {
 
 // Select selects a range of Text and puts the cursor at the end of it.
 func (t *TextArea) Select(from, to int) {
-	t.Pos = min(max(to, 0), len(t.Text))
-	t.anchor = min(max(from, 0), len(t.Text)) + 1
+	t.Pos, t.anchor = snap(t.Text, to), snap(t.Text, from)+1
 }
 
 // Selected returns the selected text. To copy it, pass it to [Term.Copy].
@@ -444,12 +491,14 @@ func (t *TextArea) Selected() string {
 // Cursor returns the line and column of the cursor counting from 0, where the
 // column is measured in terminal columns.
 func (t *TextArea) Cursor() (line, col int) {
+	t.clamp()
 	start := strings.LastIndexByte(t.Text[:t.Pos], '\n') + 1
 	return strings.Count(t.Text[:start], "\n"), Width(t.Text[start:t.Pos])
 }
 
 // Handle processes typing, pasting, the usual editing keys, and selecting text
-// with Shift or the mouse. It leaves Esc and Tab to the caller.
+// with Shift or the mouse. It leaves Esc and Tab to the caller. To insert a tab,
+// pass it Event{Kind: EventPaste, Text: "\t"}.
 func (t *TextArea) Handle(ev Event) bool {
 	t.layout()
 	e := editor{t.Text, t.Pos, t.anchor - 1, t.Limit}
@@ -478,12 +527,13 @@ func (t *TextArea) Handle(ev Event) bool {
 		case WheelDown:
 			vertical = 3
 		case MouseLeft:
-			ok = ok && t.view.W > 0
-			if ok {
+			if t.drag = ok; ok {
 				e.move(t.at(x, y), shift)
 			}
+		case MouseRelease:
+			ok, t.drag = t.drag, false
 		case MouseDrag: // also when it leaves the view
-			if ok = t.view.W > 0 && t.view.H > 0; ok {
+			if ok = t.drag; ok {
 				e.move(t.at(x, min(max(y, -1), t.view.H)), true)
 			}
 		default:
@@ -539,18 +589,20 @@ type Viewport struct {
 	Follow  bool  // stay at the end when the text grows, if it is there already
 	Mark    Style // of highlighted text, zero means Reverse
 
-	marks  [][]int
-	mark   int
-	seek   bool // the current mark is to be made visible
-	widest int
-	lines  lines
-	view   View
+	// Style, if set, returns the style of a line of the text, counting from 0.
+	Style func(line int) Style
+
+	marks [][]int
+	mark  int
+	seek  bool // the current mark is to be made visible
+	lines lines
+	view  View
 }
 
-// Draw shows text. It only takes time proportional to its length when it is
-// different from the last one.
+// Draw shows text. Text that was added since the last time is all that takes time
+// to process.
 func (p *Viewport) Draw(v View, text string) {
-	follow := p.Follow && (p.lines.at == nil || p.AtEnd())
+	follow := p.Follow && !p.seek && (p.lines.at == nil || p.AtEnd())
 	gutter := View{}
 	if p.Numbers {
 		if p.lines.n == 0 || p.lines.text != text {
@@ -563,15 +615,13 @@ func (p *Viewport) Draw(v View, text string) {
 	if p.Wrap {
 		width = max(v.W, 1)
 	}
-	if p.lines.at == nil || p.lines.text != text || p.lines.width != width {
+	if p.lines.width != width && len(p.lines.at) > 0 && !follow {
+		// Keep showing the same part of the text.
+		at := p.lines.at[min(max(p.Top, 0), len(p.lines.at)-1)].start
 		p.lines.layout(text, width)
-		p.widest = 0
-		if !p.Wrap {
-			for _, l := range p.lines.at {
-				p.widest = max(p.widest, Width(text[l.start:l.end]))
-			}
-		}
+		p.Top = p.lines.find(at)
 	}
+	p.lines.layout(text, width)
 	if p.seek && p.mark < len(p.marks) {
 		m := p.marks[p.mark]
 		at := min(max(m[0], 0), len(text))
@@ -602,7 +652,11 @@ func (p *Viewport) Draw(v View, text string) {
 	}
 	for y := 0; y < v.H && p.Top+y < len(p.lines.at); y++ {
 		l := p.lines.at[p.Top+y]
-		v.printMarked(-p.Left, y, text, l.start, l.end, p.marks[first:], func(i int) Style {
+		row := v.Sub(0, y, v.W, 1)
+		if p.Style != nil {
+			row = row.Paint(p.Style(l.num))
+		}
+		row.printMarked(-p.Left, 0, text, l.start, l.end, p.marks[first:], func(i int) Style {
 			st := p.Mark
 			if st == (Style{}) {
 				st.Attr = Reverse
@@ -622,8 +676,8 @@ func (p *Viewport) scroll(dx, dy int) {
 	end := len(p.lines.at) - max(p.view.H, 1)
 	p.Top = max(min(p.Top, end), 0)
 	p.Top = max(min(p.Top+dy, end), 0)
-	p.Left = max(min(p.Left, p.widest-p.view.W), 0)
-	p.Left = max(min(p.Left+dx, p.widest-p.view.W), 0)
+	p.Left = max(min(p.Left, p.lines.widest-p.view.W), 0)
+	p.Left = max(min(p.Left+dx, p.lines.widest-p.view.W), 0)
 }
 
 // AtEnd reports whether the last line is visible.
@@ -636,6 +690,13 @@ func (p *Viewport) Percent() int {
 	}
 	return 100
 }
+
+// Lines returns the number of lines after wrapping, for View.Scrollbar.
+func (p *Viewport) Lines() int { return len(p.lines.at) }
+
+// Highlighted returns the number of the current highlight, counting from 0, and
+// how many there are.
+func (p *Viewport) Highlighted() (current, total int) { return p.mark, len(p.marks) }
 
 // Highlight marks parts of the text and makes the first of them visible. The
 // format is that of regexp's FindAllStringIndex.

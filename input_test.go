@@ -41,6 +41,9 @@ var inputs = []struct{ in, want string }{
 	{"\x1b[1;5C\x1b[3;2~\x1b[1;7A\x1b[Z", "ctrl+right shift+delete ctrl+alt+up shift+tab"},
 	{"\x1b[27u\x1b[99;5u\x1b[13;2u\x1b[97;69u", "esc ctrl+c shift+enter ctrl+a"},
 	{"\x1b[97:65;2u\x1b[97;9u\x1b[57399u\x1b[57358u", "A 0"},
+	{"\x1bA\x1b[97;4u\x1b[97:65;4u\x1b[97:65;6u", "alt+A alt+A alt+A ctrl+shift+a"},
+	{"\x1b<\x1b[44:60;4u\x1b[233:201;4u\x1b[9;2u", "alt+< alt+< alt+É shift+tab"},
+	{"\x1b[1089::99;5u\x1b[1089:1057:99;6u\x1b[1089::99;3u", "ctrl+c ctrl+shift+c alt+с"}, // on a Cyrillic layout
 	{"\x1b[27;5;13~", "ctrl+enter"},
 	{"\x1b[<0;5;3M\x1b[<0;5;3m\x1b[<32;6;3M\x1b[<35;6;3M", "mouse-left@4,2 mouse-release@4,2 mouse-drag@5,2"},
 	{"\x1b[<64;1;1M\x1b[<81;1;1M\x1b[<2;300;200M", "wheel-up@0,0 ctrl+wheel-down@0,0 mouse-right@299,199"},

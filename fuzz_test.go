@@ -244,6 +244,7 @@ func FuzzWidgets(f *testing.F) {
 				vp.Next(tp.num())
 			case 11:
 				items = append(items, tp.str())
+				pk.Update(len(items), func(i int) string { return items[i] })
 			case 12:
 				n := &Node{Text: tp.str(), Open: tp.byte()&1 == 0}
 				if k := tp.byte(); k < len(all) {
@@ -256,6 +257,7 @@ func FuzzWidgets(f *testing.F) {
 				pg = Pager{Page: tp.num(), PerPage: tp.num()}
 			case 14:
 				roots, all, items, text = nil, nil, nil, ""
+				pk.Update(0, nil)
 			default:
 				ev := tp.event()
 				for _, h := range inputs {
@@ -264,9 +266,14 @@ func FuzzWidgets(f *testing.F) {
 				if in.Pos < 0 || in.Pos > len(in.Text) || ta.Pos < 0 || ta.Pos > len(ta.Text) {
 					t.Fatalf("cursor out of range: %+v %+v", in, ta)
 				}
+				if tp.byte()&3 == 0 { // the program changes things
+					in.Text, ta.Text = tp.str(), tp.str()
+				}
 				ta.Selected()
-				if i := pk.Index(); i >= pk.n {
-					t.Fatalf("item %d of %d", i, pk.n)
+				ta.Cursor()
+				ta.Lines()
+				if i := pk.Index(); i >= len(items) {
+					t.Fatalf("item %d of %d", i, len(items))
 				}
 				if tp.byte()&1 == 0 {
 					continue // no frame between events
@@ -300,7 +307,7 @@ func FuzzWidgets(f *testing.F) {
 				c.Print(0, 0, Style{}, "cell")
 			})
 			tr.Draw(v, roots)
-			pk.Draw(v, len(items), func(i int) string { return items[i] }, nil)
+			pk.Draw(v, nil)
 			if from, to := pg.Bounds(n); from < 0 || to < from || to > n || n > 0 && from == to {
 				t.Fatalf("page %d to %d of %d", from, to, n)
 			}
@@ -352,6 +359,9 @@ func (m *model) edge(d int) int { // where the line begins or ends
 
 func (m *model) press(k Key) {
 	n := len(m.text)
+	if m.sel == m.pos {
+		m.sel = -1
+	}
 	left, right := max(m.pos-1, 0), min(m.pos+1, n)
 	move := func(to int) {
 		switch {

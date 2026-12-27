@@ -177,12 +177,23 @@ func TestTermLifecycle(t *testing.T) {
 	}
 	p.expect(mouseOff + leaveSeq + enterSeq + mouseOn)
 
+	// The cursor's shape is restored even if there was a resize and no cursor
+	// since it was set.
+	term.Cursor = CursorBar
+	term.Clear()
+	term.View().Cursor(0, 0)
+	term.Flush()
+	p.expect("\x1b[6 q")
+	term.fit()
+	term.Clear()
+	term.Flush()
+
 	if err := term.Close(); err != nil {
 		t.Error(err)
 	}
 	term.Close()
 	term.Post("ignored")
-	p.expect(enterSeq + mouseOn + mouseOff + leaveSeq)
+	p.expect("\x1b[0 q" + mouseOff + leaveSeq)
 	if after := p.termios(); after != before {
 		t.Errorf("terminal is not restored:\n%+v\n%+v", before, after)
 	}
@@ -236,8 +247,9 @@ func TestTermEvents(t *testing.T) {
 }
 
 func TestTermTick(t *testing.T) {
-	term := newPTY(t).open(Options{Tick: 10 * time.Millisecond})
+	p := newPTY(t)
 	start := time.Now()
+	term := p.open(Options{Tick: 10 * time.Millisecond})
 	for i := 0; i < 5; i++ {
 		if ev := poll(t, term); ev.Kind != EventTick {
 			t.Errorf("got %+v, want tick", ev)
@@ -350,9 +362,25 @@ func TestOpen(t *testing.T) {
 			os.Exit(1)
 		}
 		term.Run(func(v View) { v.Print(0, 0, Style{}, "child is up") },
-			func(ev Event) bool { return ev.Key != 'q' })
+			func(ev Event) bool {
+				if ev.Key == 's' {
+					select {} // stuck
+				}
+				return ev.Key != 'q'
+			})
 		os.Exit(42)
 	}
+	p, cmd, stderr := startChild(t)
+	p.typed("q")
+	cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 42 {
+		t.Errorf("exit code %d, stderr %q", code, stderr.String())
+	}
+	p.expect(leaveSeq)
+}
+
+func startChild(t *testing.T) (*pty, *exec.Cmd, *strings.Builder) {
+	t.Helper()
 	p := newPTY(t)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestOpen$")
 	cmd.Env = append(os.Environ(), "KTUI_CHILD=1")
@@ -366,12 +394,7 @@ func TestOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.expect("child is up")
-	p.typed("q")
-	cmd.Wait()
-	if code := cmd.ProcessState.ExitCode(); code != 42 {
-		t.Errorf("exit code %d, stderr %q", code, stderr.String())
-	}
-	p.expect(leaveSeq)
+	return p, cmd, &stderr
 }
 
 // TestChaos runs a program while the terminal sends garbage, changes size and
@@ -423,8 +446,8 @@ func TestChaos(t *testing.T) {
 		}
 		close(stop)
 		wg.Wait()
-		for i := 0; i < 100; i++ { // SIGCONT makes us drop pending input
-			p.typed("  Q")
+		for { // SIGCONT makes us drop pending input
+			p.typed("\x1b[201~  Q")
 			select {
 			case <-finished:
 				return

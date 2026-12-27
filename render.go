@@ -124,14 +124,18 @@ func (s *Screen) scroll(out []byte, y int) []byte {
 	out = s.pen(out, Style{}) // rows scrolled in take on the current background
 	out = append(out, "\x1b["...)
 	out = append(appendInt(out, lo+1), ';')
-	out = append(appendInt(out, hi), "r\x1b["...)
+	out = append(appendInt(out, hi), 'r')
+	s.cx, s.cy = 0, 0
+	// Within margins, deleting or inserting lines at the top is the same as
+	// scrolling, for which the Linux console has no sequences.
+	out = append(s.move(out, 0, lo), "\x1b["...)
 	region := s.front[lo*s.W : hi*s.W]
 	if n := by * s.W; n > 0 {
-		out = append(appendInt(out, by), 'S')
+		out = append(appendInt(out, by), 'M')
 		copy(region, region[n:])
 		clear(region[len(region)-n:])
 	} else {
-		out = append(appendInt(out, -by), 'T')
+		out = append(appendInt(out, -by), 'L')
 		copy(region[-n:], region)
 		clear(region[:-n])
 	}
@@ -231,7 +235,7 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 // versions of Unicode, for scripts with complex shaping, and for clusters.
 func settled(r rune) bool {
 	return r < 0x900 || r >= 0x1e00 && r < 0x2190 || r >= 0x2500 && r < 0x25a0 || r >= 0x2800 && r < 0x2900 ||
-		r >= 0x2e80 && r < 0xa000 && r != 0x303f || r >= 0xac00 && r < 0xd7a4 || r >= 0xff00 && r < 0xfff0
+		r >= 0x2e80 && r < 0xa000 && r != 0x303f && (r < 0x4dc0 || r >= 0x4e00) || r >= 0xac00 && r < 0xd7a4 || r >= 0xff00 && r < 0xfff0
 }
 
 // plain reports whether cells are all ASCII in the current pen.

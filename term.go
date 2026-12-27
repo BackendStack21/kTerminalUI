@@ -15,7 +15,8 @@ import (
 )
 
 // ErrTerminated is returned by [Term.Run] when the terminal was closed or the
-// process was asked to terminate by a signal.
+// process was asked to terminate by a signal. If the program is stuck, the same
+// signal a second later terminates it the hard way.
 var ErrTerminated = errors.New("ktui: terminated")
 
 const (
@@ -23,14 +24,17 @@ const (
 	// concluding that the user pressed Esc.
 	escDelay = 50 * time.Millisecond
 
+	// pauseEnd is how long signals sent during Pause may take to arrive.
+	pauseEnd = 100 * time.Millisecond
+
 	// frameTime bounds how long Run handles events before drawing.
 	frameTime = 16 * time.Millisecond
 )
 
 // Alternate screen, no auto-wrap, bracketed paste, grapheme clustering, kitty
-// keyboard protocol level 1. Terminals ignore what they do not know.
+// keyboard protocol levels 1 and 4. Terminals ignore what they do not know.
 const (
-	enterSeq = "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2027h\x1b[>1u"
+	enterSeq = "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2027h\x1b[>5u"
 	leaveSeq = "\x1b[<u\x1b[?2027l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
 	mouseOn  = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 	mouseOff = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
@@ -62,6 +66,9 @@ type Term struct {
 	refit  bool  // the terminal was resized
 	done   bool  // the terminal is gone or we are asked to quit
 
+	tock bool // the last event that was not input was a tick
+	raw  bool // the terminal is in full-screen mode
+
 	wakeR, wakeW int
 	signals      chan os.Signal
 
@@ -69,8 +76,9 @@ type Term struct {
 	posts   []any
 	resized bool
 	resumed bool
-	quit    bool
+	quit    time.Time // when a signal asked for it first
 	paused  bool
+	back    time.Time // when paused changed
 	closed  bool
 }
 
@@ -114,10 +122,6 @@ func open(fd int, opt Options) (*Term, error) {
 
 	if max(fd, p[0]) >= int(unsafe.Sizeof(syscall.FdSet{}))*8 {
 		err = errors.New("ktui: too many open files for select")
-	} else {
-		err = t.enter()
-	}
-	if err != nil {
 		syscall.Close(p[0])
 		syscall.Close(p[1])
 		return nil, err
@@ -127,6 +131,10 @@ func open(fd int, opt Options) (*Term, error) {
 	signal.Notify(t.signals, syscall.SIGWINCH, syscall.SIGCONT,
 		syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	go t.watch(t.signals)
+	if err := t.enter(); err != nil {
+		t.release()
+		return nil, err
+	}
 	return t, nil
 }
 
@@ -136,12 +144,18 @@ func (t *Term) watch(signals <-chan os.Signal) {
 		switch {
 		case sig == syscall.SIGWINCH:
 			t.resized = true
+		case (sig == syscall.SIGCONT || sig == syscall.SIGINT) && (t.paused || time.Since(t.back) < pauseEnd):
+			// SIGCONT is taken care of by Suspend, and SIGINT is meant for the
+			// program that has the terminal. Our own Ctrl+C is a key.
 		case sig == syscall.SIGCONT:
-			t.resumed = !t.paused
-		case sig == syscall.SIGINT && t.paused:
-			// Meant for the program that has the terminal now.
-		default:
-			t.quit = true
+			t.resumed = true
+		case t.quit.IsZero():
+			t.quit = time.Now()
+		case time.Since(t.quit) > time.Second:
+			// The program did not react, perhaps because the terminal does
+			// not accept output. Do what the signal does by default.
+			signal.Stop(t.signals)
+			syscall.Kill(os.Getpid(), sig.(syscall.Signal))
 		}
 		t.wake()
 		t.mu.Unlock()
@@ -156,8 +170,9 @@ func (t *Term) wake() {
 	}
 }
 
-// enter puts the terminal in full-screen mode.
+// enter puts the terminal in full-screen mode, dropping input that was not read.
 func (t *Term) enter() error {
+	t.dec = decoder{}
 	raw := t.saved
 	raw.Iflag &^= syscall.BRKINT | syscall.ICRNL | syscall.INLCR | syscall.IGNCR |
 		syscall.INPCK | syscall.ISTRIP | syscall.IXON | syscall.PARMRK
@@ -170,6 +185,7 @@ func (t *Term) enter() error {
 	if err := ioctl(t.fd, set, unsafe.Pointer(&raw)); err != nil {
 		return os.NewSyscallError("ioctl", err)
 	}
+	t.raw = true
 	seq := enterSeq
 	if t.opt.Mouse {
 		seq += mouseOn
@@ -177,12 +193,21 @@ func (t *Term) enter() error {
 	if err := t.write([]byte(seq)); err != nil {
 		return err
 	}
+	t.shape = CursorDefault
+	w, h := t.W, t.H
 	t.fit()
+	if w > 0 && (w != t.W || h != t.H) {
+		t.refit = true // tell the program
+	}
 	return nil
 }
 
-// leave restores the terminal, dropping input that was not read.
+// leave restores the terminal.
 func (t *Term) leave() error {
+	if !t.raw {
+		return nil
+	}
+	t.raw = false
 	seq := leaveSeq
 	if t.opt.Mouse {
 		seq = mouseOff + seq
@@ -209,23 +234,27 @@ func (t *Term) fit() {
 
 // Close restores the terminal. Calling it again does nothing.
 func (t *Term) Close() error {
-	t.mu.Lock()
-	closed := t.closed
-	t.closed = true
-	t.mu.Unlock()
-	if closed {
+	if t.closed {
 		return nil
 	}
-	signal.Stop(t.signals)
-	close(t.signals)
 	err := t.leave()
-	syscall.Close(t.wakeR)
-	syscall.Close(t.wakeW)
+	t.release()
 	syscall.Close(t.fd)
 	return err
 }
 
+func (t *Term) release() {
+	signal.Stop(t.signals)
+	close(t.signals)
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
+	syscall.Close(t.wakeR)
+	syscall.Close(t.wakeW)
+}
+
 // Pause gives the terminal back while fn runs, for example to start an editor.
+// Input that was not read is lost.
 func (t *Term) Pause(fn func()) error {
 	t.setPaused(true)
 	defer t.setPaused(false)
@@ -233,12 +262,15 @@ func (t *Term) Pause(fn func()) error {
 		return err
 	}
 	fn()
+	if t.closed {
+		return nil
+	}
 	return t.enter()
 }
 
 func (t *Term) setPaused(on bool) {
 	t.mu.Lock()
-	t.paused = on
+	t.paused, t.back = on, time.Now()
 	t.mu.Unlock()
 }
 
@@ -320,41 +352,54 @@ func (t *Term) Run(draw func(v View), handle func(ev Event) bool) error {
 // that need their own main loop instead of Run.
 func (t *Term) Poll(wait time.Duration) (Event, bool) {
 	start := time.Now()
-	for now, waited := start, false; ; now, waited = time.Now(), true {
-		if ev, ok := t.ready(now); ok {
+	for now := start; ; {
+		if t.done {
+			return Event{Kind: EventQuit}, true
+		}
+		if ev, ok := t.dec.next(false); ok {
 			return ev, true
 		}
-		left := wait
+		// Out of input. Look for more whatever the time is, since the program
+		// may have been too busy to do so earlier, and then let others have
+		// their turn before going on with what came in.
+		before, left := now, wait
 		if wait >= 0 {
-			if left -= now.Sub(start); left <= 0 {
-				if waited {
-					return Event{}, false
-				}
-				left = 0
+			left = max(wait-now.Sub(start), 0)
+		}
+		read := t.wait(now, left)
+		now = time.Now()
+		if t.done {
+			continue
+		}
+		if !read && t.dec.partial() && !before.Before(t.stale) {
+			if ev, ok := t.dec.next(true); ok {
+				return ev, true
 			}
 		}
-		t.wait(now, left)
+		if ev, ok := t.other(now); ok {
+			return ev, true
+		}
+		if left == 0 && !read {
+			return Event{}, false
+		}
 	}
 }
 
-// ready returns the next event that is available without waiting.
-func (t *Term) ready(now time.Time) (Event, bool) {
-	if t.done {
-		return Event{Kind: EventQuit}, true
-	}
-	if ev, ok := t.dec.next(t.dec.partial() && now.After(t.stale)); ok {
-		return ev, true
-	}
-	if t.opt.Tick > 0 && now.Sub(t.ticked) >= t.opt.Tick {
-		t.ticked = now
+// other returns the next event that is not input. If the program does not keep
+// up with the ticks, they alternate with the rest.
+func (t *Term) other(now time.Time) (Event, bool) {
+	rest := t.refit || len(t.batch) > 0
+	if t.opt.Tick > 0 && now.Sub(t.ticked) >= t.opt.Tick && !(rest && t.tock) {
+		t.ticked, t.tock = now, true
 		return Event{Kind: EventTick}, true
 	}
+	t.tock = false
 	if t.refit {
 		t.refit = false
 		t.fit()
 		return Event{Kind: EventResize, X: t.W, Y: t.H}, true
 	}
-	if len(t.batch) > 0 {
+	if rest {
 		data := t.batch[0]
 		t.batch[0] = nil
 		t.batch = t.batch[1:]
@@ -363,33 +408,34 @@ func (t *Term) ready(now time.Time) (Event, bool) {
 	return Event{}, false
 }
 
-// wait sleeps until there may be something for ready to return, at most for d
-// unless that is negative. All blocking happens here, in a single select.
-func (t *Term) wait(now time.Time, d time.Duration) {
+// wait sleeps until there may be an event, at most for d unless that is negative,
+// and reports whether there was input. All blocking happens here, in a single
+// select.
+func (t *Term) wait(now time.Time, d time.Duration) (read bool) {
 	atMost := func(m time.Duration) {
 		if m = max(m, 0); d < 0 || m < d {
 			d = m
 		}
 	}
+	atMost(time.Hour) // systems limit it in various ways, and Poll loops
 	if t.dec.partial() {
-		atMost(t.stale.Sub(now) + 1)
+		atMost(t.stale.Sub(now))
 	}
 	if t.opt.Tick > 0 {
 		atMost(t.opt.Tick - now.Sub(t.ticked))
+	}
+	if t.refit || len(t.batch) > 0 {
+		d = 0
 	}
 
 	var set syscall.FdSet
 	const word = int(unsafe.Sizeof(set.Bits[0])) * 8
 	set.Bits[t.fd/word] |= 1 << (t.fd % word)
 	set.Bits[t.wakeR/word] |= 1 << (t.wakeR % word)
-	var timeout *syscall.Timeval
-	if d >= 0 {
-		tv := syscall.NsecToTimeval(int64(d + 999)) // round up to microseconds
-		timeout = &tv
-	}
-	if err := sysSelect(max(t.fd, t.wakeR)+1, &set, timeout); err != nil {
+	timeout := syscall.NsecToTimeval(int64(d + 999)) // round up to microseconds
+	if err := sysSelect(max(t.fd, t.wakeR)+1, &set, &timeout); err != nil {
 		t.done = err != syscall.EINTR
-		return
+		return true // or rather, maybe
 	}
 
 	var buf [4096]byte
@@ -397,6 +443,7 @@ func (t *Term) wait(now time.Time, d time.Duration) {
 		n, err := syscall.Read(t.fd, buf[:])
 		switch {
 		case n > 0:
+			read = true
 			t.dec.feed(buf[:n])
 			t.stale = time.Now().Add(escDelay)
 		case err != syscall.EINTR && err != syscall.EAGAIN:
@@ -404,7 +451,7 @@ func (t *Term) wait(now time.Time, d time.Duration) {
 		}
 	}
 	if set.Bits[t.wakeR/word]&(1<<(t.wakeR%word)) == 0 {
-		return
+		return read
 	}
 	for {
 		if n, _ := syscall.Read(t.wakeR, buf[:]); n < len(buf) {
@@ -412,9 +459,13 @@ func (t *Term) wait(now time.Time, d time.Duration) {
 		}
 	}
 	t.mu.Lock()
-	t.batch, t.posts = t.posts, nil
+	if len(t.batch) == 0 {
+		t.batch, t.posts = t.posts, nil
+	} else {
+		t.batch, t.posts = append(t.batch, t.posts...), nil
+	}
 	t.refit = t.refit || t.resized || t.resumed
-	t.done = t.done || t.quit
+	t.done = t.done || !t.quit.IsZero()
 	resumed := t.resumed
 	t.resized, t.resumed = false, false
 	t.mu.Unlock()
@@ -423,6 +474,7 @@ func (t *Term) wait(now time.Time, d time.Duration) {
 		t.write([]byte("\x1b[<u"))
 		t.done = t.enter() != nil
 	}
+	return read
 }
 
 func (t *Term) write(b []byte) error {
@@ -431,7 +483,11 @@ func (t *Term) write(b []byte) error {
 		if n > 0 {
 			b = b[n:]
 		}
-		if err != nil && err != syscall.EINTR {
+		switch err {
+		case nil, syscall.EINTR:
+		case syscall.EIO, syscall.ENXIO:
+			return ErrTerminated
+		default:
 			return os.NewSyscallError("write", err)
 		}
 	}

@@ -285,23 +285,31 @@ func parseCSI(b []byte) (Event, int) {
 		}
 		return Event{}, 3
 	}
-	var p [4]int // parameters; sub-parameters after a colon are skipped
-	np, sub, private := 0, false, byte(0)
+	var p [4]int   // parameters
+	var alt [3]int // the sub-parameters of the first one, separated by colons
+	np, sub, private := 0, 0, byte(0)
 	for i := 2; i < len(b); i++ {
 		switch c := b[i]; {
 		case c >= '0' && c <= '9':
-			if !sub && np < len(p) {
-				p[np] = min(p[np]*10+int(c-'0'), 1<<24)
+			var v *int
+			switch {
+			case sub == 0 && np < len(p):
+				v = &p[np]
+			case np == 0 && sub < len(alt):
+				v = &alt[sub]
+			default:
+				continue
 			}
+			*v = min(*v*10+int(c-'0'), 1<<24)
 		case c == ';':
-			np, sub = np+1, false
+			np, sub = np+1, 0
 		case c == ':':
-			sub = true
+			sub++
 		case c >= '<' && c <= '?':
 			private = c
 		case c >= 0x20 && c < 0x30: // intermediate bytes, unused by input
 		case c >= 0x40 && c < 0x7f:
-			return csi(p, private, c), i + 1
+			return csi(p, alt, private, c), i + 1
 		default: // not a control sequence after all
 			return Event{}, i
 		}
@@ -312,7 +320,7 @@ func parseCSI(b []byte) (Event, int) {
 	return Event{}, 0
 }
 
-func csi(p [4]int, private, final byte) Event {
+func csi(p [4]int, alt [3]int, private, final byte) Event {
 	if private == '<' && (final == 'M' || final == 'm') {
 		return mouse(p, final == 'm')
 	}
@@ -341,13 +349,27 @@ func csi(p [4]int, private, final byte) Event {
 		if m&0x38 != 0 { // Super, Hyper or Meta: not ours to interpret
 			return Event{}
 		}
+		if final == 'u' {
+			// Kitty names the key without Shift and in the current layout,
+			// then the character with Shift, then the key on a US keyboard.
+			if m&4 != 0 && k >= utf8.RuneSelf && k < KeyEsc && alt[2] > ' ' && alt[2] < 0x7f {
+				k = Key(alt[2]) // so that Ctrl+C works with Cyrillic letters
+			} else if m&5 == 1 && codeKey(alt[1]).Rune() != 0 {
+				k, m = Key(alt[1]), m&^1
+			}
+		}
 		k |= m&1*Shift | m>>1&1*Alt | m>>2&1*Ctrl
 	}
 	if k&^mods == 0 {
 		return Event{}
 	}
-	if c := k &^ Shift; k != c && c >= 'a' && c <= 'z' {
-		k = c - 'a' + 'A'
+	switch c := k &^ mods; { // there is more than one way to say it
+	case k&Ctrl != 0 && c >= 'A' && c <= 'Z':
+		k += 'a' - 'A'
+	case k&(Shift|Ctrl) == Shift && c >= 'a' && c <= 'z':
+		k = k&^Shift - 'a' + 'A'
+	case k&(Shift|Ctrl) == Shift && c >= 'A' && c <= 'Z':
+		k &^= Shift
 	}
 	return press(k)
 }
@@ -372,7 +394,7 @@ func codeKey(c int) Key {
 		return KeyBackspace
 	case c >= 57399 && c < 57399+len(keypad):
 		return keypad[c-57399]
-	case c < ' ', c >= 0xe000 && c < 0xf900, c > utf8.MaxRune:
+	case c < ' ', c >= 0x80 && c < 0xa0, c >= 0xd800 && c < 0xf900, c > utf8.MaxRune:
 		return 0
 	}
 	return Key(c)
