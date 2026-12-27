@@ -60,6 +60,17 @@ func scroll() scene {
 	return s
 }
 
+// status is like scroll, but with two rows above that change without moving.
+func status() scene {
+	s := scroll()
+	for f := range s {
+		for y := range s[f][:2] {
+			s[f][y] = [columns]field{0: {fmt.Sprintf("%-10s", "load"), 0x808080, false}, 1: {fmt.Sprintf("%-10d", 100+7*f+y), 0x808080, false}}
+		}
+	}
+	return s
+}
+
 // change replaces every field in every frame.
 func change() scene {
 	s := make(scene, 10)
@@ -93,6 +104,7 @@ func (w *countWriter) Write(b []byte) (int, error) { w.n += len(b); return len(b
 func run(b *testing.B, draw func(b *testing.B, s scene)) {
 	b.Run("sparse", func(b *testing.B) { draw(b, sparse()) })
 	b.Run("scroll", func(b *testing.B) { draw(b, scroll()) })
+	b.Run("status", func(b *testing.B) { draw(b, status()) })
 	b.Run("change", func(b *testing.B) { draw(b, change()) })
 	b.Run("accents", func(b *testing.B) { draw(b, accents()) })
 }

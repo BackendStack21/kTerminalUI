@@ -453,7 +453,7 @@ type Node struct {
 }
 
 // Tree shows nodes that can be opened and closed. The cursor stays on its node when
-// others come and go. Drawing takes time in proportion to the number of nodes that
+// others come and go, or on the one that it is hidden in. Drawing takes time in proportion to the number of nodes that
 // are not hidden in closed ones, even if they are out of sight.
 type Tree struct {
 	List
@@ -463,8 +463,9 @@ type Tree struct {
 
 	roots []*Node
 	rows  []treeRow
-	cur   *Node // what the cursor was on
-	at    int   // and in which row
+	shown []*Node // in the rows on the screen
+	cur   []*Node // what the cursor was on, and what that was in
+	at    int     // and in which row
 }
 
 type treeRow struct {
@@ -478,8 +479,11 @@ type treeRow struct {
 func (t *Tree) Draw(v View, roots []*Node) {
 	t.roots = roots
 	t.build()
+	clear(t.shown)
+	t.shown = t.shown[:0]
 	t.List.Draw(v, len(t.rows), func(v View, i int) {
 		r, x := t.rows[i], 0
+		t.shown = append(t.shown, r.node)
 		line := Style{Attr: Dim}
 		for d := 1; d <= r.depth && x < v.W; d++ {
 			g := "│ "
@@ -508,7 +512,15 @@ func (t *Tree) Draw(v View, roots []*Node) {
 			v.Print(x, 0, Style{}, r.node.Text)
 		}
 	})
-	t.cur, t.at = t.Current(), t.Cursor
+	t.remember()
+}
+
+func (t *Tree) remember() {
+	clear(t.cur)
+	t.cur, t.at = t.cur[:0], t.Cursor
+	for i := t.Cursor; i >= 0 && i < len(t.rows); i = t.rows[i].parent {
+		t.cur = append(t.cur, t.rows[i].node)
+	}
 }
 
 // build lists the visible nodes in order.
@@ -517,19 +529,24 @@ func (t *Tree) build() {
 	t.rows = t.rows[:0]
 	t.add(t.roots, 0, -1, 0)
 	t.n = len(t.rows)
-	if t.Cursor == t.at && t.cur != nil && t.Current() != t.cur {
-		t.goTo(t.cur)
+	if t.Cursor == t.at && len(t.cur) > 0 && t.Current() != t.cur[0] {
+		for _, n := range t.cur {
+			if t.goTo(n) {
+				break
+			}
+		}
 	}
 }
 
 // goTo puts the cursor on a node if it is visible.
-func (t *Tree) goTo(n *Node) {
+func (t *Tree) goTo(n *Node) bool {
 	for i := range t.rows {
 		if t.rows[i].node == n {
 			t.Cursor = i
-			return
+			return true
 		}
 	}
+	return false
 }
 
 func (t *Tree) add(nodes []*Node, depth, parent int, last uint64) {
@@ -562,13 +579,13 @@ func (t *Tree) Handle(ev Event) bool {
 	}
 	var clicked *Node // going by what is on the screen
 	if _, y, ok := t.view.Hit(ev); ok && ev.Key == MouseLeft {
-		h, fit := t.List.rows(t.view.H)
-		if i := t.top + y/h; y/h < fit && i < len(t.rows) {
-			clicked = t.rows[i].node
+		h, _ := t.List.rows(t.view.H)
+		if y/h < len(t.shown) {
+			clicked = t.shown[y/h]
 		}
 	}
 	t.build() // there may have been changes since
-	defer func() { t.cur, t.at = t.Current(), t.Cursor }()
+	defer t.remember()
 	if ev.Key == MouseLeft {
 		if clicked == nil {
 			return false
@@ -730,14 +747,15 @@ func (f *FilePicker) allowed(name string) bool {
 
 // Path returns the path of the entry that the cursor is on, or "".
 func (f *FilePicker) Path() string {
+	f.load()
 	if f.Cursor < 0 || f.Cursor >= len(f.entries) {
 		return ""
 	}
 	return f.path(f.entries[f.Cursor].Name())
 }
 
-// Handle processes the keys of a list, Right or Enter to open a directory or
-// pick a file, and Left or Backspace to go to the parent directory.
+// Handle processes the keys of a list, Right or Enter to open a directory,
+// Enter to pick a file, and Left or Backspace to go to the parent directory.
 func (f *FilePicker) Handle(ev Event) bool {
 	f.load()
 	path := f.Path()

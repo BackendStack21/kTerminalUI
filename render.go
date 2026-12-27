@@ -28,16 +28,16 @@ func (s *Screen) Render(out []byte) []byte {
 		s.style, s.cx, s.cy = Style{}, 0, 0
 		clear(s.front)
 	}
-	scrolled := false
+	tries := 8 // to find out what moved, or else it takes too long
 	for y := 0; y < s.H; y++ {
 		b, f := s.rows(y)
 		if equal(b, f) {
 			continue
 		}
-		if !scrolled {
+		if tries > 0 {
 			// Changing neighbours suggest that something has moved.
 			if b1, f1 := s.rows(min(y+1, s.H-1)); !equal(b1, f1) {
-				scrolled = true
+				tries--
 				if out = s.scroll(out, y); equal(b, f) {
 					continue
 				}
@@ -179,6 +179,11 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 			}
 			s.cx = x
 		}
+		if s.cx == x && s.cy == y && x > 0 && c.r >= utf8.RuneSelf && !settled(c.r) {
+			// Some marks have a cell of their own here, but join the character
+			// before them on other terminals, unless the cursor was moved.
+			s.cx = -1
+		}
 		out = s.move(out, x, y)
 		out = s.pen(out, c.Style)
 		if x >= end && len(b)-x > 3 {
@@ -241,6 +246,14 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 // r. They do not for emoji, for symbols some of which became wide in recent
 // versions of Unicode, for scripts with complex shaping, and for clusters.
 func settled(r rune) bool {
+	switch {
+	case r < 0x600:
+		return true
+	case r < 0x606, r == 0x6dd, r == 0x6de, r == 0x70f, r == 0x8e2, // Arabic and Syriac signs that enclose others
+		r >= 0x2ff0 && r < 0x3000, r >= 0x302a && r < 0x3030, r >= 0x31bb && r < 0x31f0, r >= 0x3248 && r < 0x3250,
+		r == 0xff9e, r == 0xff9f: // halfwidth voicing marks
+		return false
+	}
 	return r < 0x900 || r >= 0x1e00 && r < 0x2190 || r >= 0x2500 && r < 0x25a0 || r >= 0x2800 && r < 0x2900 ||
 		r >= 0x2e80 && r < 0xa000 && r != 0x303f && (r < 0x4dc0 || r >= 0x4e00) || r >= 0xac00 && r < 0xd7a4 || r >= 0xff00 && r < 0xfff0
 }
@@ -248,11 +261,13 @@ func settled(r rune) bool {
 // apart returns the width of a cluster on terminals that do not know that the emoji
 // that it is made of belong together.
 func apart(g string) (w int) {
+	last := 0
 	for _, r := range g {
-		if regional(r) {
-			w++ // some take two columns for each, just in case
+		n := RuneWidth(r)
+		if regional(r) || r == 0xfe0f && last == 1 {
+			w++ // some take two columns for these
 		}
-		w += RuneWidth(r)
+		w, last = w+n, n
 	}
 	return w
 }
@@ -368,12 +383,6 @@ func to256(c Color) Color {
 		}
 		return max(1, (v-35)/40)
 	}
-	level := func(i int) int {
-		if i == 0 {
-			return 0
-		}
-		return 55 + 40*i
-	}
 	dist := func(x, y, z int) int { return (r-x)*(r-x) + (g-y)*(g-y) + (b-z)*(b-z) }
 	ri, gi, bi := step(r), step(g), step(b)
 	k := min(max(((r+g+b)/3-3)/10, 0), 23)
@@ -381,6 +390,14 @@ func to256(c Color) Color {
 		return Index(uint8(232 + k))
 	}
 	return Index(uint8(16 + 36*ri + 6*gi + bi))
+}
+
+// level returns a component of the colours 16 to 231.
+func level(i int) int {
+	if i == 0 {
+		return 0
+	}
+	return 55 + 40*i
 }
 
 // toRGB returns an approximation of an indexed colour.
@@ -393,8 +410,8 @@ func toRGB(c Color) Color {
 	case i >= 232:
 		return RGB(uint32(8+10*(i-232)) * 0x010101)
 	case i >= 16:
-		i -= 16
-		return RGB(uint32(i/36*51<<16 | i/6%6*51<<8 | i%6*51))
+		i := int(i - 16)
+		return RGB(uint32(level(i/36)<<16 | level(i/6%6)<<8 | level(i%6)))
 	case i == 7:
 		return RGB(0xe5e5e5)
 	case i == 8:

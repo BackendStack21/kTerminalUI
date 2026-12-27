@@ -48,10 +48,11 @@ func TestAgainstTmux(t *testing.T) {
 		"hello world", "a  b", "世界你好", "e\u0301a\u0308", "한국어", "─┼═", "ｶﾀｶﾅ", "👍", "🚀 go", "   ",
 		"\x1b[2J\x1b[31mhostile", "\u009b2J", "a\nb\tc", "x\u202ey\u200bz", "\xff\xfe", "\x1b]0;title\x07", "\x0e\x0f\x05",
 		"☰x☲", "☰☰", "䷀", "❤️CDEF", "⚠️  disk", "🇩🇪🇫🇷", "👍🏽!", "👩‍💻 x", "ab\u061ccd", "\u180e", "\U000e0001",
+		"ｶﾞ", "㇤x", "؀٢٠", "a\u0903b",
 	}
 	// Find characters that are wide, but not for this version of tmux.
 	var pairs []string
-	for i, c := range []string{"☰", "☲", "䷀", "❤️", "⚠️"} {
+	for i, c := range []string{"☰", "☲", "䷀", "❤️", "⚠️", "㇤"} {
 		row := "\x1b[" + strconv.Itoa(i+1) + "H"
 		out.WriteString(row + c + row[:len(row)-1] + ";3HX")
 		show := ""

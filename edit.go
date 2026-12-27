@@ -99,10 +99,13 @@ func (e *editor) handle(ev Event) bool {
 	return true
 }
 
-// snap returns the offset nearest to pos that is in s and not inside of a rune, as
-// programs may set any.
+// snap returns the offset nearest to pos that is in s and not inside of a rune or a
+// CR LF, as programs may set any.
 func snap(s string, pos int) int {
 	pos = min(max(pos, 0), len(s))
+	if pos > 0 && s[pos-1] == '\r' && pos < len(s) && s[pos] == '\n' {
+		return pos - 1
+	}
 	for i := pos - 1; i >= 0 && i > pos-utf8.UTFMax; i-- {
 		if utf8.RuneStart(s[i]) {
 			if _, n := utf8.DecodeRuneInString(s[i:]); i+n > pos {
@@ -141,6 +144,9 @@ func (e *editor) insert(s string) {
 		room := e.limit - utf8.RuneCountInString(e.text)
 		for i := 0; i < len(s); {
 			_, n, _ := next(s[i:]) // so as not to insert half a flag
+			if strings.HasPrefix(s[i:], "\r\n") {
+				n = 2
+			}
 			if room -= utf8.RuneCountInString(s[i : i+n]); room < 0 {
 				s = s[:i]
 				break
@@ -221,8 +227,7 @@ func (e *editor) lineEnd() int {
 	return len(e.text)
 }
 
-// wordRune includes combining characters and symbols, so as not to get in the
-// middle of one.
+// wordRune includes combining characters and symbols.
 func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r >= 0x300 }
 
 func (e *editor) wordLeft() int {
@@ -234,6 +239,14 @@ func (e *editor) wordLeft() int {
 		}
 		inWord = wordRune(r)
 		i -= n
+	}
+	// Not in the middle of a character that begins with a digit or a sign.
+	for j := strings.LastIndexByte(e.text[:i], '\n') + 1; j < i; {
+		_, n, _ := next(e.text[j:])
+		if j+n > i {
+			return j
+		}
+		j += n
 	}
 	return i
 }
@@ -260,9 +273,9 @@ type Input struct {
 	Limit int  // maximum number of characters (runes), 0 means any
 	Mask  rune // shown in place of every character if set, -1 shows nothing
 
-	// Suggest lists possible completions. The first one that starts with Text
-	// is shown behind the cursor. Tab or Right accept it, Up and Down go
-	// through the alternatives.
+	// Suggest lists possible completions. The first one that starts with Text,
+	// in upper or lower case, is shown behind a cursor that is at the end. Tab
+	// or Right accept it, Up and Down go through the alternatives.
 	Suggest []string
 
 	// Check, if set, validates the text after every change made by Handle and
@@ -347,10 +360,13 @@ func (in *Input) completes(s string) bool {
 		(in.Limit <= 0 || utf8.RuneCountInString(s) <= in.Limit)
 }
 
-// Set changes the text and puts the cursor at the end of it.
+// Set changes the text and puts the cursor at the end of it. Like a paste, text is
+// cut off at the limit, and its line breaks become spaces.
 func (in *Input) Set(text string) {
-	in.Text = text + "." // in any case a change, so that it is checked
-	in.change(text, len(text))
+	e := editor{anchor: -1, limit: in.Limit}
+	e.insert(oneLine.Replace(text))
+	in.Text = e.text + "." // in any case a change, so that it is checked
+	in.change(e.text, e.pos)
 }
 
 // Handle processes typing, pasting, clicks and the usual editing keys. It leaves
@@ -362,6 +378,10 @@ func (in *Input) Handle(ev Event) bool {
 		x, _, ok := in.view.Hit(ev)
 		if !ok || ev.Key != MouseLeft {
 			return false
+		}
+		if in.Mask < 0 {
+			in.Pos = len(in.Text)
+			return true
 		}
 		in.Pos = 0
 		if in.Mask == 0 {
@@ -650,7 +670,8 @@ type Span struct {
 }
 
 // Draw shows text. Only what comes after the first difference from the last text
-// takes time to process, so it is fine to add to a large one all the time.
+// takes time to process, so it is fine to add to a large one all the time, but not
+// to also cut it off at the beginning.
 func (p *Viewport) Draw(v View, text string) {
 	follow := p.Follow && !p.seek && (p.lines.at == nil || p.AtEnd())
 	gutter := View{}
@@ -690,12 +711,16 @@ func (p *Viewport) Draw(v View, text string) {
 	p.scroll(0, 0)
 
 	begin := 0 // of the line of text that a row belongs to
+	var spans []Span
 	if p.Spans != nil {
 		k := p.Top
 		for k > 0 && !p.lines.at[k].first {
 			k--
 		}
 		begin = p.lines.at[k].start
+		if p.Top < len(p.lines.at) && v.H > 0 {
+			spans = p.Spans(p.lines.at[k].num)
+		}
 	}
 	first := 0 // mark that may be visible
 	if len(p.marks) > 0 && v.H > 0 {
@@ -717,9 +742,14 @@ func (p *Viewport) Draw(v View, text string) {
 		row.Print(-p.Left, 0, Style{}, text[l.start:l.end])
 		if l.first {
 			begin = l.start
+			if p.Spans != nil && y > 0 {
+				spans = p.Spans(l.num)
+			}
 		}
 		if p.Spans != nil {
-			spans := p.Spans(l.num)
+			for len(spans) > 0 && spans[0].To <= l.start-begin {
+				spans = spans[1:]
+			}
 			row.overprint(-p.Left, text, l, len(spans), func(i int) (int, int, Style) {
 				return begin + min(max(spans[i].From, 0), len(text)), begin + min(spans[i].To, len(text)), spans[i].Style
 			})

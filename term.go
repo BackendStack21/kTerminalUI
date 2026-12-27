@@ -39,10 +39,11 @@ const (
 // on by default, so save (s) and restore (r) that. Terminals ignore what they do
 // not know.
 const (
-	enterSeq = "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2027s\x1b[?2027h\x1b[>5u"
-	leaveSeq = "\x1b[<u\x1b[?2027l\x1b[?2027r\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
-	mouseOn  = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
-	mouseOff = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
+	enterSeq   = "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2027s\x1b[?2027h\x1b[>5u"
+	leaveSeq   = restoreSeq + "\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
+	restoreSeq = "\x1b[<u\x1b[?2027l\x1b[?2027r" // what enterSeq pushed and saved
+	mouseOn    = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+	mouseOff   = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
 )
 
 // Options configures a [Term]. The zero value is fine.
@@ -72,7 +73,7 @@ type Term struct {
 	done   bool  // the terminal is gone or we are asked to quit
 
 	turn int  // the kind of the last event that was not input
-	raw  bool // the terminal is in full-screen mode
+	raw  bool // the terminal is in full-screen mode, or on the way there
 
 	wakeR, wakeW int
 	signals      chan os.Signal
@@ -84,6 +85,7 @@ type Term struct {
 	quit    time.Time // when a signal asked for it first
 	paused  bool
 	back    time.Time // when paused changed
+	ours    bool      // the settings of the terminal are, or may be, ours
 	closed  bool
 }
 
@@ -159,7 +161,7 @@ func (t *Term) watch(signals <-chan os.Signal) {
 		case time.Since(t.quit) > time.Second:
 			// The program did not react, perhaps because the terminal does
 			// not accept output. Do what the signal does by default.
-			if !t.paused && !t.closed {
+			if t.ours && !t.closed {
 				t.abandon()
 			}
 			signal.Reset(sig)
@@ -181,7 +183,7 @@ func (t *Term) abandon() {
 		defer close(done)
 		_, set := termiosRequests()
 		ioctl(t.fd, set-termiosNow, unsafe.Pointer(&t.saved))
-		syscall.Write(t.fd, []byte(mouseOff+leaveSeq))
+		syscall.Write(t.fd, []byte("\x1b[0 q"+mouseOff+leaveSeq))
 	}()
 	select {
 	case <-done:
@@ -203,8 +205,7 @@ func (t *Term) enter() error {
 	// inside of the system call, where not even a signal could make us return.
 	// So stop here instead, but take time to notice the signal that comes with
 	// being continued. If stopping does not work there is no job control.
-	for i := 1; i <= 100 && t.background(); i++ {
-		time.Sleep(pauseEnd / 5)
+	for i := 1; ; i++ {
 		t.mu.Lock()
 		quit := !t.quit.IsZero()
 		t.mu.Unlock()
@@ -212,14 +213,19 @@ func (t *Term) enter() error {
 			t.done = true
 			return ErrTerminated
 		}
-		if i%50 == 0 && t.background() {
+		if i > 100 || !t.background() {
+			break
+		}
+		if i%50 == 0 {
 			syscall.Kill(0, syscall.SIGTTOU)
 		}
+		time.Sleep(pauseEnd / 5)
 	}
 	pasting := t.raw && t.dec.pasting
 	if t.raw { // we were just stopped and continued
-		t.write([]byte("\x1b[<u")) // enterSeq is going to push it again
+		t.write([]byte("\x1b[0 q" + restoreSeq)) // since enterSeq saves again
 	}
+	t.setOurs(true)
 	if !pasting {
 		t.dec = decoder{}
 	} else {
@@ -264,12 +270,19 @@ func (t *Term) background() bool {
 	return err == nil && group > 0 && int(group) != syscall.Getpgrp()
 }
 
+func (t *Term) setOurs(on bool) {
+	t.mu.Lock()
+	t.ours = on
+	t.mu.Unlock()
+}
+
 // leave restores the terminal.
 func (t *Term) leave() error {
 	if !t.raw {
 		return nil
 	}
 	t.raw = false
+	defer t.setOurs(false)
 	seq := leaveSeq
 	if t.opt.Mouse {
 		seq = mouseOff + seq
@@ -384,7 +397,7 @@ func (t *Term) Post(data any) {
 // Flush brings the terminal up to date with what has been drawn, in one write. During
 // Pause it does nothing.
 func (t *Term) Flush() error {
-	if t.paused {
+	if !t.raw && !t.closed {
 		return nil
 	}
 	t.out = t.Render(t.out[:0])
@@ -402,13 +415,16 @@ func (t *Term) Copy(text string) error {
 // drawn, several are handled per frame.
 //
 // Run closes t before returning, also when draw or handle panics. It returns
-// [ErrTerminated] after an EventQuit, whatever handle says to it. If handle closes t,
-// that is as good as returning false.
+// [ErrTerminated] after an EventQuit, whatever handle says to it. If one of them
+// closes t, that is as good as handle returning false.
 func (t *Term) Run(draw func(v View), handle func(ev Event) bool) error {
 	defer t.Close()
 	for {
 		t.Clear()
 		draw(t.View())
+		if t.closed {
+			return nil
+		}
 		if err := t.Flush(); err != nil && err != ErrTerminated { // Poll knows, too
 			return err
 		}
@@ -516,7 +532,7 @@ func (t *Term) wait(now time.Time, d time.Duration) (read bool) {
 	const word = int(unsafe.Sizeof(set.Bits[0])) * 8
 	set.Bits[t.fd/word] |= 1 << (t.fd % word)
 	set.Bits[t.wakeR/word] |= 1 << (t.wakeR % word)
-	timeout := syscall.NsecToTimeval(int64(d + 999)) // round up to microseconds
+	timeout := syscall.NsecToTimeval(int64(d)) // rounds up to microseconds
 	if err := sysSelect(max(t.fd, t.wakeR)+1, &set, &timeout); err != nil {
 		t.done = err != syscall.EINTR
 		return true // or rather, maybe
@@ -528,12 +544,14 @@ func (t *Term) wait(now time.Time, d time.Duration) (read bool) {
 		switch {
 		case n > 0:
 			read = true
-			if s := string(buf[:n]); t.dec.pasting && (s == "\x03" || s == "\x1b[99;5u") && now.Sub(t.stale) > pasteDelay {
-				// Someone presses Ctrl+C because the keyboard seems to be
-				// dead, since the terminal never ended a paste. Silence
-				// alone does not end it, or else what is pasted over a
-				// slow connection could turn into key presses.
-				t.dec.feed([]byte(pasteEnd))
+			if t.dec.pasting && time.Since(t.stale) > pasteDelay {
+				// If someone presses Ctrl+C, the keyboard seems to be dead
+				// because the terminal never ended a paste. Silence alone
+				// does not end it, or else what is pasted over a slow
+				// connection could turn into key presses.
+				if ev, k := parse(buf[:n], true); k == n && ev.Key == Ctrl|'c' {
+					t.dec.feed([]byte(pasteEnd))
+				}
 			}
 			t.dec.feed(buf[:n])
 			t.stale = time.Now().Add(escDelay)

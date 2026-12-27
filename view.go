@@ -135,6 +135,9 @@ func (v View) Print(x, y int, st Style, s string) int {
 	space := blank(st)
 	at := (v.y+y)*v.s.W + v.x
 	row := v.s.back[at : at+v.W]
+	if x < 0 {
+		s, x = clip(s, x)
+	}
 	for i := 0; i < len(s) && x < len(row); {
 		if s[i] < utf8.RuneSelf && x >= 0 {
 			// Fast path for runs of printable ASCII.
@@ -192,6 +195,27 @@ func (v View) Print(x, y int, st Style, s string) int {
 		x += w
 	}
 	return x
+}
+
+// clip returns what is left of s, and where it begins, without the characters that
+// are to the left of column 0.
+func clip(s string, x int) (string, int) {
+	i := 0
+	for i < len(s) && x < 0 {
+		n := asciiPrefix(s[i:min(len(s), i-max(x, -len(s)))])
+		if n > 0 && i+n < len(s) && s[i+n] >= utf8.RuneSelf {
+			n-- // it might take a combining character
+		}
+		w := n
+		if n == 0 {
+			_, n, w = next(s[i:])
+		}
+		if x+w > 0 {
+			break
+		}
+		i, x = i+n, x+w
+	}
+	return s[i:], x
 }
 
 // asciiPrefix returns how many printable ASCII characters s starts with.

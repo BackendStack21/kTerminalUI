@@ -1,0 +1,402 @@
+package ktui
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Regression tests for what adversarial reviews have found.
+
+func TestCtrlCEndsLostPaste(t *testing.T) {
+	for _, key := range []string{"\x03", "\x1b[99;5u", "\x1b[1089::99;5u", "\x1b[99;69u", "\x1b[27;5;99~"} {
+		p := newPTY(t)
+		term := p.open(Options{})
+		p.typed("\x1b[200~abc")
+		got := make(chan Event, 1)
+		go func() { ev, _ := term.Poll(-1); got <- ev }() // blocks, as Run does
+		time.Sleep(pasteDelay + escDelay + 100*time.Millisecond)
+		p.typed(key)
+		select {
+		case ev := <-got:
+			if ev.Kind != EventPaste || ev.Text != "abc" {
+				t.Errorf("%q: got %+v", key, ev)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%q is ignored", key)
+		}
+	}
+}
+
+func TestEscBeforeSequence(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x1b\x1b[<65;1;1M":           "esc wheel-down",
+		"\x1b\x1b[?1;2c":              "esc",
+		"\x1b\x1b[200~x\x1b[201~":     "esc paste",
+		"\x1b\x1b[A":                  "alt+up",
+		"\x1b\x1b[1;5A":               "esc ctrl+up",
+		"\x1b\x1b]11;rgb:0/0/0\a":     "esc",
+		"\x1b]5abc\r":                 "alt+] 5 a b c enter", // not a reply, someone types
+		"\x1bP1hello\r\x03":           "alt+P 1 h e l l o enter ctrl+c",
+		"\x1b]11;rgb:0/0/0\x1b\\q":    "q",
+		"\x1b]11;rgb:0/0/0\x1b\\\x03": "ctrl+c",
+	} {
+		d := &decoder{}
+		d.feed([]byte(in))
+		var got []string
+		for _, final := range []bool{false, true} {
+			for {
+				ev, ok := d.next(final)
+				if !ok {
+					break
+				}
+				if ev.Kind == EventPaste {
+					got = append(got, "paste")
+				} else {
+					got = append(got, ev.Key.String())
+				}
+			}
+		}
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%q: got %q, want %q", in, s, want)
+		}
+	}
+}
+
+// Modes have to be as before, also after being stopped and continued from outside.
+func TestModesRestored(t *testing.T) {
+	p := newPTY(t)
+	term := p.open(Options{})
+	term.Cursor = CursorBar
+	term.Clear()
+	term.View().Cursor(0, 0)
+	term.Flush()
+	term.Clear()
+	term.Cursor = CursorDefault
+	term.Flush() // it is hidden, so there is no need to tell the terminal yet
+	syscall.Kill(os.Getpid(), syscall.SIGCONT)
+	collect(term)
+	term.Close()
+	p.expect(leaveSeq)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	mode, saved := false, false // a terminal with a single place to save it to
+	out := p.out.String()
+	for _, f := range strings.SplitAfter(out, "\x1b[?2027")[1:] {
+		switch f[0] {
+		case 's':
+			saved = mode
+		case 'r':
+			mode = saved
+		default:
+			mode = f[0] == 'h'
+		}
+	}
+	if mode {
+		t.Error("mode 2027 was off before, and is left on")
+	}
+	if i := strings.LastIndex(out, " q"); i < 1 || out[i-1] != '0' {
+		t.Error("the cursor is left in another shape")
+	}
+}
+
+func TestTerminatedDuringPause(t *testing.T) {
+	p := newPTY(t)
+	term := p.open(Options{})
+	err := term.Pause(func() {
+		syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		time.Sleep(50 * time.Millisecond)
+	})
+	if err != ErrTerminated {
+		t.Error(err)
+	}
+	p = newPTY(t)
+	term = p.open(Options{})
+	if err := term.Run(func(View) { term.Close() }, func(ev Event) bool { t.Errorf("got %+v", ev); return false }); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestStuckChild(t *testing.T) {
+	mode := os.Getenv("KTUI_STUCK")
+	if mode == "" {
+		t.Skip("run by TestStuckMore")
+	}
+	term, err := Open(Options{})
+	if err != nil {
+		os.Exit(1)
+	}
+	term.Run(func(v View) {
+		v.Print(0, 0, Style{}, "child is up")
+		term.Cursor = CursorBar
+		v.Cursor(0, 0)
+	}, func(Event) bool {
+		if mode == "block" {
+			select {}
+		}
+		// Fill the buffer of the terminal, so that Pause cannot write to it.
+		syscall.SetNonblock(term.fd, true)
+		for i := 0; i < 10; i++ {
+			for n := 1 << 16; n > 0; n /= 2 {
+				for k := 0; k < 100; k++ {
+					if _, err := syscall.Write(term.fd, make([]byte, n)); err != nil {
+						break
+					}
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		syscall.SetNonblock(term.fd, false)
+		term.Pause(func() {})
+		return true
+	})
+	os.Exit(3)
+}
+
+// The second signal kills a program that hangs, and leaves the terminal as it was.
+func TestStuckMore(t *testing.T) {
+	signal.Ignore(syscall.SIGTTOU)
+	defer signal.Reset(syscall.SIGTTOU)
+	for _, mode := range []string{"block", "pause"} {
+		p := newPTY(t)
+		before := p.termios()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestStuckChild$")
+		cmd.Env = append(os.Environ(), "KTUI_STUCK="+mode)
+		cmd.ExtraFiles = []*os.File{os.NewFile(uintptr(p.slave), "tty")}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 3}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer cmd.Process.Kill()
+		p.expect("child is up")
+		if mode == "pause" {
+			close(p.stop) // the terminal stops reading
+			<-p.stopped
+		}
+		p.typed("p")
+		time.Sleep(700 * time.Millisecond)
+		cmd.Process.Signal(syscall.SIGTERM)
+		time.Sleep(1200 * time.Millisecond)
+		cmd.Process.Signal(syscall.SIGTERM)
+		done := make(chan bool)
+		go func() { cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal(mode, "still alive")
+		}
+		if runtime.GOOS == "linux" && p.termios() != before { // others take it away
+			t.Error(mode, "the terminal is still in raw mode")
+		}
+		if mode == "block" {
+			p.expect("\x1b[0 q" + mouseOff + leaveSeq)
+		}
+	}
+}
+
+// Events that are already there take no time.
+func TestPostThroughput(t *testing.T) {
+	p := newPTY(t)
+	term := p.open(Options{})
+	const n = 5000
+	best := time.Hour
+	for try := 0; try < 3; try++ {
+		for i := 0; i < n; i++ {
+			term.Post(i)
+		}
+		start := time.Now()
+		for got := 0; got < n; {
+			if ev, ok := term.Poll(0); ok && ev.Kind == EventUser {
+				got++
+			}
+		}
+		best = min(best, time.Since(start)/n)
+	}
+	if best > 30*time.Microsecond {
+		t.Errorf("%v for each event", best)
+	}
+}
+
+func TestScrollBelowStatus(t *testing.T) {
+	size := func(status int) int {
+		s := NewScreen(120, 40)
+		var out []byte
+		for f := 0; f < 3; f++ {
+			s.Clear()
+			v := s.View()
+			for i := 0; i < status; i++ {
+				v.CutTop(1).Print(0, 0, Style{}, fmt.Sprintf("load %d", 100*i+f))
+			}
+			for y := 0; y < v.H; y++ {
+				v.Print(0, y, Style{}, strings.Repeat(fmt.Sprintf("line %d ", f+y), 12))
+			}
+			out = s.Render(out[:0])
+		}
+		return len(out)
+	}
+	if one, four := size(1), size(4); four > 2*one {
+		t.Errorf("%d bytes with one line of status, %d with four", one, four)
+	}
+}
+
+func TestManyClusters(t *testing.T) {
+	s := NewScreen(300, 20)
+	for f := 0; f < 5; f++ {
+		s.Clear()
+		for i := 0; i < 4200; i++ {
+			s.View().Print(i%300, i/300, Style{}, string([]rune{'a' + rune(i%26), 0x300 + rune(i/26%100), 0x300 + rune(i/2600)}))
+		}
+		if n := len(s.Render(nil)); f > 0 && n > 0 {
+			t.Errorf("frame %d: nothing changed, but Render returns %d bytes", f, n)
+		}
+	}
+	s = NewScreen(5, 1)
+	for i := 0; i < 5000; i++ {
+		s.View().Print(-2, 0, Style{}, string([]rune{'中', 0x300 + rune(i%100), 0x300 + rune(i/100)}))
+	}
+	if n := len(s.clusters); n > 0 {
+		t.Errorf("%d clusters are kept that were never on the screen", n)
+	}
+}
+
+func TestUnsettled(t *testing.T) {
+	// Terminals disagree on the width of these.
+	for _, r := range "\u0600\u06dd㇤㉈\uff9e\u302e" {
+		s := NewScreen(20, 1)
+		s.View().Print(0, 0, Style{}, "a"+string(r)+"b")
+		if out := string(s.Render(nil)); !strings.Contains(out, "a\x1b[") || !strings.Contains(out, "Hb") {
+			t.Errorf("%U: %q", r, out)
+		}
+	}
+	// These join what comes before, unless the cursor was moved.
+	s := NewScreen(20, 1)
+	s.View().Print(0, 0, Style{}, "a\u0903b")
+	if out := string(s.Render(nil)); !strings.Contains(out, "a\x1b[1;2H\u0903\x1b[1;3Hb") {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestCRLF(t *testing.T) {
+	ta := TextArea{Text: "a\r\nb", Pos: 2} // between CR and LF
+	ta.Handle(key('x'))
+	if ta.Text != "ax\r\nb" {
+		t.Errorf("%q", ta.Text)
+	}
+	e := editor{anchor: -1, limit: 2}
+	if e.insert("a\r\nb"); e.text != "a" {
+		t.Errorf("%q", e.text)
+	}
+	var a, b lines
+	a.layout("中\r\nx", 1)
+	b.layout("中\nx", 1)
+	if len(a.at) != len(b.at) {
+		t.Errorf("%d rows, not %d", len(a.at), len(b.at))
+	}
+}
+
+func TestWordsOfClusters(t *testing.T) {
+	for _, s := range []string{"a #\ufe0f\u20e3", "a ©\ufe0f", "a -\u0301"} {
+		ta := TextArea{Text: s, Pos: len(s)}
+		if ta.Handle(key(Ctrl | 'w')); ta.Text != "a " {
+			t.Errorf("%q becomes %q", s, ta.Text)
+		}
+	}
+}
+
+func TestInputSet(t *testing.T) {
+	in := Input{Limit: 3}
+	if in.Set("a\nbcd"); in.Text != "a b" || in.Pos != 3 {
+		t.Errorf("%q %d", in.Text, in.Pos)
+	}
+	in = Input{Mask: -1}
+	in.Set("secret")
+	in.Draw(NewScreen(20, 1).View(), true)
+	in.Handle(Event{Kind: EventMouse, Key: MouseLeft, X: 2})
+	if in.Pos != 6 {
+		t.Error("an invisible cursor is in the middle")
+	}
+}
+
+func TestSpansOncePerLine(t *testing.T) {
+	calls := map[int]int{}
+	p := Viewport{Wrap: true, Top: 3, Spans: func(l int) []Span { calls[l]++; return nil }}
+	p.Draw(NewScreen(80, 40).View(), strings.Repeat("minified ", 100)+strings.Repeat("\nx", 5))
+	if len(calls) != 6 {
+		t.Error(calls)
+	}
+	for l, n := range calls {
+		if n > 1 {
+			t.Errorf("called %d times for line %d", n, l)
+		}
+	}
+}
+
+func TestTreeClicks(t *testing.T) {
+	a := &Node{Text: "a", Kids: []*Node{{Text: "a1"}, {Text: "a2"}}}
+	b, c := &Node{Text: "b"}, &Node{Text: "c"}
+	s := NewScreen(20, 10)
+	var tr Tree
+	tr.Draw(s.View(), []*Node{a, b, c})
+	for _, ev := range []Event{{Key: MouseLeft}, {Key: MouseRelease}, {Key: MouseLeft, Y: 2}} { // all in one frame
+		ev.Kind = EventMouse
+		tr.Handle(ev)
+	}
+	if !a.Open || tr.Current() != c {
+		t.Errorf("clicked on c, got %s", tr.Current().Text)
+	}
+	tr.Cursor = 2
+	tr.Draw(s.View(), []*Node{a, b, c})
+	a.Open = false
+	if tr.Draw(s.View(), []*Node{b, a, c}); tr.Current() != a {
+		t.Errorf("the cursor was in a, now it is on %s", tr.Current().Text)
+	}
+}
+
+func TestFilePickerPath(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(a, "only-in-a"), nil, 0o600)
+	f := FilePicker{Dir: a}
+	f.Draw(NewScreen(20, 5).View())
+	f.Dir = b
+	if p := f.Path(); p != "" {
+		t.Error(p)
+	}
+}
+
+func TestIndexedColours(t *testing.T) {
+	for i, want := range map[uint8]Color{17: RGB(0x00005f), 52: RGB(0x5f0000), 102: RGB(0x878787), 67: RGB(0x5f87af)} {
+		if got := toRGB(Index(i)); got != want {
+			t.Errorf("%d: %x, not %x", i, got, want)
+		}
+	}
+	for i := 16; i < 256; i++ {
+		if c := Index(uint8(i)); to256(toRGB(c)) != c {
+			t.Error(i)
+		}
+	}
+}
+
+func TestApart(t *testing.T) {
+	for g, want := range map[string]int{"❤️‍🔥": 4, "🏳️‍🌈": 4, "👩‍❤️‍👩": 6, "👩‍💻": 4, "🇩🇪": 4, "❤️": 2} {
+		if got := apart(g); got != want {
+			t.Errorf("%s: %d, not %d", g, got, want)
+		}
+	}
+}
+
+func TestPasteBufferIsReleased(t *testing.T) {
+	d := &decoder{}
+	d.feed([]byte("\x1b[200~" + strings.Repeat("x", 1<<20) + pasteEnd + "\x1b[A"))
+	d.next(false)
+	d.feed([]byte("b"))
+	if got := decode(d, true); cap(d.buf) > 1<<16 || !strings.Contains(got, "up") {
+		t.Errorf("%d bytes are kept, then %s", cap(d.buf), got)
+	}
+}

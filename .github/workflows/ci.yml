@@ -34,6 +34,18 @@ jobs:
         with: {go-version: stable, cache: false}
       - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s -fuzzminimizetime 100x .
 
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: stable, cache: false}
+      - run: |
+          for f in $(go test -list '^FuzzModel' . | grep ^Fuzz); do
+            go test -run '^$' -fuzz "^$f\$" -fuzztime 20s -fuzzminimizetime 100x .
+          done
+
   interop:
     runs-on: ubuntu-latest
     timeout-minutes: 10

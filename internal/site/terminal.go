@@ -163,6 +163,8 @@ func paint(c string) string {
 // take a monospaced font, and lines and blocks are drawn without any font.
 func (p *pic) row(y int) string {
 	var back, shapes, over strings.Builder
+	blocks := map[string]*strings.Builder{}
+	var fills []string
 	type run struct{ xs, text strings.Builder }
 	runs, order := map[string]*run{}, []string{}
 	cells := p.cells[y*p.w : (y+1)*p.w]
@@ -184,7 +186,7 @@ func (p *pic) row(y int) string {
 	for x := 0; x < p.w; x++ {
 		g, fill := cells[x], paint(fgs[x])
 		if g.attr[2] {
-			fill += ` opacity=".6"`
+			fill += ` opacity=".66"`
 		}
 		wide := 1
 		if x+1 < p.w && cells[x+1].text == "" {
@@ -201,10 +203,29 @@ func (p *pic) row(y int) string {
 		if g.text == "" || g.text == " " {
 			continue
 		}
+		if r >= '▁' && r <= '▏' { // in one path, and a little too large, so that there are no seams
+			if blocks[fill] == nil {
+				blocks[fill] = &strings.Builder{}
+				fills = append(fills, fill)
+			}
+			top, w := 0.0, float64(cw)+.4
+			if r < '█' {
+				top = ch - float64(r-'▁'+1)*ch/8
+			} else if r > '█' {
+				w = float64('█'+8-r) * cw / 8
+			}
+			n := 1
+			for w > cw && x+n < p.w && cells[x+n] == g {
+				n++
+			}
+			fmt.Fprintf(blocks[fill], "M%d %gh%gV20.4H%dz", x*cw, top, w+float64(n-1)*cw, x*cw)
+			x += n - 1
+			continue
+		}
 		if d := shape(r); d != "" {
 			// Merge what continues.
 			n := 1
-			for (r == '─' || r == '█') && x+n < p.w && cells[x+n] == g {
+			for r == '─' && x+n < p.w && cells[x+n] == g {
 				n++
 			}
 			if n > 1 {
@@ -236,7 +257,11 @@ func (p *pic) row(y int) string {
 		fmt.Fprintf(&runs[fill].xs, "%d ", x*cw+cw/2)
 		runs[fill].text.WriteString(g.text)
 	}
-	out := back.String() + shapes.String()
+	out := back.String()
+	for _, fill := range fills {
+		out += `<path d="` + blocks[fill].String() + `"` + fill + "/>"
+	}
+	out += shapes.String()
 	for _, fill := range order {
 		r := runs[fill]
 		out += `<text x="` + strings.TrimSpace(r.xs.String()) + `" y="15"` + fill + ">" + html.EscapeString(r.text.String()) + "</text>"
@@ -252,11 +277,6 @@ func (p *pic) row(y int) string {
 func shape(r rune) string {
 	const t = "h10v2h-10z" // a horizontal line
 	switch {
-	case r >= '▁' && r <= '█':
-		n := float64(r-'▁'+1) * ch / 8
-		return fmt.Sprintf("M0 %gh10V20h-10z", ch-n)
-	case r > '█' && r <= '▏':
-		return fmt.Sprintf("M0 0h%gv20H0z", float64('█'+8-r)*cw/8)
 	case r >= 0x2800 && r < 0x2900:
 		d := ""
 		for i, at := range [8][2]int{{2, 3}, {2, 7}, {2, 11}, {7, 3}, {7, 7}, {7, 11}, {2, 15}, {7, 15}} {

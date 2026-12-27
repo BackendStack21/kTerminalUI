@@ -256,7 +256,7 @@ func TestTermEvents(t *testing.T) {
 	if ev := poll(t, term); ev.Kind != EventResize {
 		t.Errorf("got %+v, want resize", ev)
 	}
-	p.expect("\x1b[<u" + enterSeq)
+	p.expect(restoreSeq + enterSeq)
 
 	syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	for i := 0; i < 2; i++ {

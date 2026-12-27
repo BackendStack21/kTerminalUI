@@ -23,6 +23,7 @@ type demo struct {
 	draw             func(v ktui.View)
 	handle           func(ev ktui.Event) bool
 	script           []step
+	poster           int // how many steps to take for the picture that is shown at first
 }
 
 // step is something that happens after a time, and leads to a new frame.
@@ -84,14 +85,121 @@ var (
 
 func demos(dir string) []demo {
 	return []demo{
-		counter(), input(), textArea(), viewport(), list(), picker(), table(), tree(), files(dir),
+		monitor(), counter(), input(), textArea(), viewport(), list(), picker(), table(), tree(), files(dir),
 		progress(), gauges(), spinners(), clocks(), pager(), help(), layout(),
 	}
+}
+
+// monitor is what the top of the page shows: several components at work together.
+func monitor() demo {
+	type proc struct {
+		pid  int
+		name string
+		cpu  float64
+		mem  int
+	}
+	var procs []proc
+	for i := 0; i < 63; i++ {
+		name := []string{"postgres", "gopls", "nginx: worker", "東京サーバ", "redis", "go build", "sshd"}[i%7]
+		procs = append(procs, proc{100 + 7*i, name, 20 + 17*math.Sin(float64(i)*1.9), 40 + i*i*7919%860})
+	}
+	border := ktui.Style{Fg: ktui.Index(244)}
+	heat := func(f float64) ktui.Style {
+		switch {
+		case f > 0.75:
+			return ktui.Style{Fg: ktui.Red}
+		case f > 0.45:
+			return ktui.Style{Fg: ktui.Yellow}
+		}
+		return ktui.Style{Fg: ktui.Green}
+	}
+	table := ktui.Table{
+		List: ktui.List{Sel: ktui.Style{Bg: ktui.Index(237), Attr: ktui.Bold}},
+		Cols: []ktui.Column{{Title: "PID", Width: 4, Right: true}, {Title: "COMMAND"}, {Title: "CPU%", Width: 5, Right: true}, {Title: "LOAD", Width: 9}, {Title: "MEM", Width: 6, Right: true}},
+	}
+	filter := ktui.Input{Hint: "press / to filter"}
+	typing := false
+	var cpu [2][]float64
+	tick := func(int) {
+		for i := range cpu {
+			t := float64(len(cpu[i])) * (0.23 + 0.09*float64(i))
+			cpu[i] = append(cpu[i], 0.5+0.3*math.Sin(t)+0.15*math.Sin(t*3.7))
+		}
+		for i := range procs {
+			if (i*31+len(cpu[0]))%6 == 0 {
+				procs[i].cpu = 20 + 17*math.Sin(float64(i)*1.9+float64(len(cpu[0]))/9)
+			}
+		}
+	}
+	for i := 0; i < 40; i++ {
+		tick(0)
+	}
+	draw := func(v ktui.View) {
+		keys := v.CutBottom(1)
+		(&ktui.Help{}).Draw(keys, []ktui.Binding{ktui.Bind("move", ktui.KeyUp, ktui.KeyDown), ktui.Bind("filter", '/'), ktui.Bind("quit", 'q')})
+		charts := v.CutTop(5)
+		for i, c := range cpu {
+			now := c[len(c)-1]
+			in := charts.Col(i, 2).Box(ktui.Rounded, border, "cpu"+strconv.Itoa(i))
+			row := in.CutBottom(1)
+			row.CutRight(5).PrintRight(0, heat(now), fmt.Sprintf("%.0f%%", now*100))
+			track := heat(now)
+			track.Bg = ktui.Index(238)
+			row.Gauge(track, now)
+			in.Spark(ktui.Style{Fg: ktui.Blue}, c, 1)
+		}
+		var shown []proc
+		for _, p := range procs {
+			if strings.Contains(p.name, filter.Text) {
+				shown = append(shown, p)
+			}
+		}
+		in := v.Box(ktui.Rounded, border, fmt.Sprintf("processes %d/%d", len(shown), len(procs)))
+		search := in.CutTop(1)
+		search.CutLeft(2).Print(0, 0, ktui.Style{Fg: ktui.Cyan, Attr: ktui.Bold}, "/")
+		filter.Draw(search, typing)
+		table.Draw(in, len(shown), func(v ktui.View, row, col int) {
+			p := shown[row]
+			switch col {
+			case 0:
+				v.PrintRight(0, dim, strconv.Itoa(p.pid))
+			case 1:
+				v.Print(0, 0, ktui.Style{}, p.name)
+			case 2:
+				v.PrintRight(0, ktui.Style{}, strconv.FormatFloat(p.cpu, 'f', 1, 64))
+			case 3:
+				v.Gauge(heat(p.cpu/40), p.cpu/40)
+			case 4:
+				v.PrintRight(0, ktui.Style{}, strconv.Itoa(p.mem)+"M")
+			}
+		})
+	}
+	handle := func(ev ktui.Event) bool {
+		if typing && filter.Handle(ev) {
+			return true
+		}
+		switch ev.Key {
+		case '/', ktui.KeyEnter:
+			typing = ev.Key == '/'
+		case ktui.KeyEsc:
+			typing = false
+			filter.Set("")
+		default:
+			return table.Handle(ev)
+		}
+		return true
+	}
+	const every = 200 * time.Millisecond
+	return demo{id: "monitor", title: "a process monitor", w: 50, h: 18, draw: draw, handle: handle,
+		intro: "Two charts of processor load above a table of processes that is being filtered.",
+		script: script(animate(10, every, tick), press(calm, times(3, ktui.KeyDown)...), animate(5, every, tick), press(calm, '/'),
+			press(calm, 'g', 'o'), animate(12, every, tick), press(calm, ktui.KeyEsc), animate(6, every, tick))}
 }
 
 func counter() demo {
 	n := 0
 	// show counter
+	// This is the program in the README, which the page shows next to the preview.
 	draw := func(v ktui.View) {
 		in := v.Center(30, 3).Box(ktui.Rounded, ktui.Style{Fg: ktui.Cyan}, "counter")
 		in.PrintCenter(0, ktui.Style{Attr: ktui.Bold}, strconv.Itoa(n))
@@ -151,7 +259,7 @@ func input() demo {
 		intro: "A line of text with completion, validation, masking and the editing keys of a shell.",
 		api:   []string{"Input"},
 		script: script(typing("apr"), press(slow, ktui.KeyRight), press(calm, ktui.KeyEnter), typing("12x"), press(slow, ktui.KeyBackspace),
-			press(calm, ktui.KeyEnter), typing("hunter2"), press(slow, ktui.KeyEnter))}
+			press(calm, ktui.KeyEnter), typing("hunter2"), press(slow, ktui.KeyEnter)), poster: 8}
 }
 
 func textArea() demo {
@@ -174,7 +282,7 @@ func textArea() demo {
 		api:   []string{"TextArea"},
 		script: script(press(calm, ktui.KeyDown, ktui.KeyDown), press(quick, times(3, ktui.Ctrl|ktui.KeyRight)...),
 			press(calm, ktui.Ctrl|ktui.Shift|ktui.KeyRight, ktui.Ctrl|ktui.Shift|ktui.KeyRight, ktui.Ctrl|ktui.Shift|ktui.KeyRight),
-			typing(" the many gophers"), press(slow, ktui.Ctrl|'w', ktui.Ctrl|'w', ktui.Ctrl|'w'))}
+			typing(" the many gophers"), press(slow, ktui.Ctrl|'w', ktui.Ctrl|'w', ktui.Ctrl|'w')), poster: 7}
 }
 
 func viewport() demo {
@@ -210,7 +318,7 @@ func viewport() demo {
 		intro: "Text of any length: wrapping, styled spans, search marks, and following a log that grows.",
 		api:   []string{"Viewport", "Span"},
 		script: script(animate(len(more), calm, func(i int) { text += "\n" + more[i] }),
-			press(slow, '/'), press(calm, 'n', 'n', 'n'), press(slow, ktui.KeyEnd))}
+			press(slow, '/'), press(calm, 'n', 'n', 'n'), press(slow, ktui.KeyEnd)), poster: 7}
 }
 
 func list() demo {
@@ -229,7 +337,7 @@ func list() demo {
 	return demo{id: "list", title: "List", w: 30, h: 6, draw: draw, handle: handle,
 		intro:  "Draws only the rows that are visible, so a million of them cost as much as ten.",
 		api:    []string{"List"},
-		script: script(press(300*time.Millisecond, times(8, ktui.KeyDown)...), press(slow, ktui.KeyHome))}
+		script: script(press(300*time.Millisecond, times(8, ktui.KeyDown)...), press(slow, ktui.KeyHome)), poster: 3}
 }
 
 func picker() demo {
@@ -249,16 +357,19 @@ func picker() demo {
 	return demo{id: "picker", title: "Picker", w: 34, h: 9, draw: draw, handle: handle,
 		intro:  "A list with a title, a fuzzy filter and a count.",
 		api:    []string{"Picker"},
-		script: script(press(slow, '/'), typing("tex"), press(slow, ktui.KeyBackspace, ktui.KeyDown), press(calm, ktui.KeyDown), press(slow, ktui.KeyEsc, ktui.KeyEsc))}
+		script: script(press(slow, '/'), typing("tex"), press(slow, ktui.KeyBackspace, ktui.KeyDown), press(calm, ktui.KeyDown), press(slow, ktui.KeyEsc, ktui.KeyEsc)), poster: 4}
 }
 
 func table() demo {
 	// show table
-	t := ktui.Table{Cols: []ktui.Column{
-		{Title: "n", Width: 4, Right: true},
-		{Title: "square", Width: 8, Right: true},
-		{Title: "share"}, // takes the rest
-	}}
+	t := ktui.Table{
+		Cols: []ktui.Column{
+			{Title: "n", Width: 4, Right: true},
+			{Title: "square", Width: 8, Right: true},
+			{Title: "share"}, // takes the rest
+		},
+		List: ktui.List{Sel: ktui.Style{Bg: ktui.Index(238)}},
+	}
 
 	draw := func(v ktui.View) {
 		t.Draw(v, 200, func(v ktui.View, row, col int) {
@@ -277,7 +388,7 @@ func table() demo {
 	return demo{id: "table", title: "Table", w: 40, h: 8, draw: draw, handle: handle,
 		intro:  "A cell is a view, so it can hold anything that can be drawn.",
 		api:    []string{"Table", "Column"},
-		script: script(press(calm, ktui.KeyDown, ktui.KeyDown), press(calm, times(6, ktui.KeyPgDn)...), press(slow, ktui.KeyEnd), press(slow, ktui.KeyHome))}
+		script: script(press(calm, ktui.KeyDown, ktui.KeyDown), press(calm, times(6, ktui.KeyPgDn)...), press(slow, ktui.KeyEnd), press(slow, ktui.KeyHome)), poster: 5}
 }
 
 func tree() demo {
@@ -304,7 +415,7 @@ func tree() demo {
 		intro: "Nodes that open and close. The cursor stays on its node when others come and go.",
 		api:   []string{"Tree", "Node"},
 		script: script(press(calm, ktui.KeyDown, ktui.KeyRight, ktui.KeyDown, ktui.KeyDown, ktui.KeyDown, ktui.KeyRight, ktui.KeyDown),
-			press(calm, ktui.KeyLeft, ktui.KeyLeft, ktui.KeyUp, ktui.KeyLeft, ktui.KeyUp))}
+			press(calm, ktui.KeyLeft, ktui.KeyLeft, ktui.KeyUp, ktui.KeyLeft, ktui.KeyUp)), poster: 7}
 }
 
 func files(dir string) demo {
@@ -341,7 +452,7 @@ func files(dir string) demo {
 		api:   []string{"FilePicker"},
 		// Left would show where the directory is on the machine that runs this.
 		script: script(press(calm, times(3, ktui.KeyDown)...), press(slow, ktui.KeyEnter), press(calm, ktui.KeyHome, ktui.KeyRight, ktui.KeyDown),
-			press(slow, ktui.KeyEnter))}
+			press(slow, ktui.KeyEnter)), poster: 4}
 }
 
 func progress() demo {
@@ -363,7 +474,7 @@ func progress() demo {
 	return demo{id: "progress", title: "Progress", w: 40, h: 3, draw: draw,
 		intro:  "Eight steps per column, with a gradient if you like. Set Smooth and it glides to new values.",
 		api:    []string{"Progress"},
-		script: animate(50, 60*time.Millisecond, func(i int) { done = float64(i+1) / 50 })}
+		script: animate(50, 60*time.Millisecond, func(i int) { done = float64(i+1) / 50 }), poster: 33}
 }
 
 func gauges() demo {
@@ -407,7 +518,7 @@ func spinners() demo {
 	return demo{id: "spinner", title: "Spinner", w: 36, h: 3, draw: draw,
 		intro:  "Twelve presets, or your own frames. A spinner has no state: it asks what time it is.",
 		api:    []string{"Spinner"},
-		script: animate(40, 80*time.Millisecond, func(i int) { now = now.Add(80 * time.Millisecond) })}
+		script: animate(40, 80*time.Millisecond, func(i int) { now = now.Add(80 * time.Millisecond) }), poster: 13}
 }
 
 func clocks() demo {
@@ -483,7 +594,7 @@ func help() demo {
 	return demo{id: "help", title: "Help, Binding", w: 50, h: 2, draw: draw, handle: handle,
 		intro:  "The same bindings decide what a key does and tell the user about it.",
 		api:    []string{"Help", "Binding"},
-		script: press(slow, '?', '?')}
+		script: press(slow, '?', '?'), poster: 1}
 }
 
 func layout() demo {

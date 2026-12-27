@@ -533,7 +533,7 @@ func FuzzWrap(f *testing.F) {
 		squeeze := strings.NewReplacer(" ", "", "\n", "").Replace
 		var all strings.Builder
 		for line, rest := Wrap(s, w); ; line, rest = Wrap(rest, w) {
-			if _, n, _ := next(line + "x"); Width(line) > w && n < len(line) {
+			if _, n, _ := next(line + "x"); Width(line) > w && n < len(line) && Width(line[n:]) > 0 {
 				t.Fatalf("line %q is wider than %d", line, w)
 			}
 			all.WriteString(line)

@@ -1,4 +1,4 @@
-// Plays the recorded sessions. Without this script the first frame of each is shown.
+// Plays the recorded sessions. Without this script one frame of each is shown.
 (() => {
   const movies = JSON.parse(document.getElementById("movies").textContent);
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -12,19 +12,19 @@
     const rows = [...fig.querySelectorAll("svg > g > g")];
     const first = rows.map((r) => r.innerHTML);
     const [button, key, bytes] = fig.querySelector("figcaption").children;
-    let at = 0, timer = 0, on = !still, seen = false;
+    let at = movie.f.length, timer = 0, on = !still, seen = false;
 
     const step = () => {
       const f = movie.f[at];
       if (!f) { // from the beginning
         at = 0;
-        rows.forEach((r, i) => { r.innerHTML = first[i]; });
+        rows.forEach((r, i) => { r.innerHTML = movie.s?.[i] ?? first[i]; });
         key.textContent = bytes.textContent = "";
         return next();
       }
       for (const y in f.r) rows[y].innerHTML = f.r[y];
       if (f.k) key.textContent = f.k;
-      bytes.textContent = f.b + (f.b === 1 ? " byte sent" : " bytes sent");
+      bytes.textContent = f.b.toLocaleString("en") + (f.b === 1 ? " byte sent" : " bytes sent");
       at++;
       next();
     };
@@ -32,13 +32,46 @@
       clearTimeout(timer);
       if (on && seen) timer = setTimeout(step, movie.f[at] ? movie.f[at].d : 2000);
       button.textContent = on ? "Pause" : "Play";
+      button.setAttribute("aria-label", button.textContent + " the recording of " + fig.dataset.demo);
     };
     button.onclick = () => { on = !on; next(); };
-    button.setAttribute("aria-label", "Play or pause the preview of " + fig.dataset.demo);
     fig.see = (v) => { seen = v; next(); };
     fig.querySelector("figcaption").hidden = false;
     watch.observe(fig);
   }
+
+  // Marks where the reader is in the list of components.
+  const index = document.querySelector(".index");
+  const spy = new IntersectionObserver((list) => {
+    for (const e of list) {
+      const link = index.querySelector(`[href="#${e.target.id}"]`);
+      if (!e.isIntersecting) {
+        link.removeAttribute("aria-current");
+        continue;
+      }
+      link.setAttribute("aria-current", "true");
+      index.scrollTo({ left: link.offsetLeft - 24 });
+    }
+  }, { rootMargin: "-30% 0px -69% 0px" });
+  document.querySelectorAll(".component").forEach((c) => spy.observe(c));
+
+  // On a phone the documentation would be most of a very long page, so it waits for a tap.
+  if (matchMedia("(max-width: 40rem)").matches) {
+    for (const d of document.querySelectorAll(".component > .api")) d.open = false;
+    if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
+  }
+
+  // Not all browsers open what a link leads into.
+  const reveal = () => {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const closed = target?.closest("details:not([open])");
+    if (closed) {
+      closed.open = true;
+      target.scrollIntoView();
+    }
+  };
+  addEventListener("hashchange", reveal);
+  reveal();
 
   for (const b of document.querySelectorAll("[data-copy]")) {
     b.onclick = async () => {

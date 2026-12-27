@@ -13,6 +13,7 @@ import (
 	"html"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -45,6 +46,8 @@ func readAPI(dir string) (*api, error) {
 	return a, err
 }
 
+var pre = regexp.MustCompile(`(?s)<pre>.*?\n</pre>`)
+
 // text renders a doc comment.
 func (a *api) text(s string) string {
 	p := a.pkg.Printer()
@@ -58,7 +61,9 @@ func (a *api) text(s string) string {
 		}
 		return "#" + l.Name
 	}
-	return string(p.HTML(a.pkg.Parser().Parse(s)))
+	return pre.ReplaceAllStringFunc(string(p.HTML(a.pkg.Parser().Parse(s))), func(m string) string {
+		return "<pre>" + highlight(html.UnescapeString(m[len("<pre>"):len(m)-len("\n</pre>")])) + "</pre>"
+	})
 }
 
 func (a *api) print(node any) string {
@@ -77,7 +82,7 @@ func (a *api) typ(name string) string {
 		}
 		a.seen[name] = true
 		var b strings.Builder
-		fmt.Fprintf(&b, `<article class="type" id="%s"><h4><span>type</span> %[1]s</h4>%s`, name, a.text(t.Doc))
+		fmt.Fprintf(&b, `<article class="type" id="%s"><h4><span>type</span> %[1]s%s</h4>%s`, name, a.where(t.Decl), a.text(t.Doc))
 		b.WriteString(a.decl(t.Decl))
 		for _, c := range append(t.Consts, t.Vars...) {
 			b.WriteString(a.values(c))
@@ -91,6 +96,12 @@ func (a *api) typ(name string) string {
 		return b.String() + "</article>"
 	}
 	panic("no type " + name)
+}
+
+// where links to the source of a declaration.
+func (a *api) where(n ast.Node) string {
+	p := a.fset.Position(n.Pos())
+	return fmt.Sprintf(` <a href="%s%s#L%d">%[2]s:%[3]d</a>`, source, filepath.Base(p.Filename), p.Line)
 }
 
 // decl renders a type declaration. The fields of a struct become a table, since
@@ -156,7 +167,7 @@ func (a *api) fn(f *doc.Func, prefix string) string {
 	a.seen[prefix+f.Name] = true
 	d := *f.Decl
 	d.Doc, d.Body = nil, nil
-	return fmt.Sprintf(`<div class="fn" id="%s%s"><pre>%s</pre>%s</div>`, prefix, f.Name, highlight(a.print(&d)), a.text(f.Doc))
+	return fmt.Sprintf(`<div class="fn" id="%s%s"><pre>%s</pre><div>%s</div></div>`, prefix, f.Name, highlight(a.print(&d)), a.text(f.Doc))
 }
 
 func (a *api) function(name string) string {
@@ -204,8 +215,28 @@ func (a *api) missing() (list []string) {
 	return list
 }
 
-// highlight marks up Go code.
+// highlight marks up Go code. Every line is an element, which knows its indentation, so
+// that what does not fit continues where the line began.
 func highlight(src string) string {
+	lines := strings.Split(tokens(src), "\n")
+	if len(lines) == 1 {
+		return lines[0]
+	}
+	for i, l := range lines {
+		n := len(l) - len(strings.TrimLeft(l, "\t"))
+		attr := ""
+		if n > 0 {
+			attr = fmt.Sprintf(` style="--n:%d"`, n)
+		}
+		lines[i] = "<span" + attr + ">" + l + "\n</span>"
+	}
+	return strings.Join(lines, "")
+}
+
+// The quotes of the font lean, also those of ASCII. In code they are drawn upright.
+var quotes = strings.NewReplacer("&#34;", "<q>&#34;</q>", "&#39;", `<q class="s">&#39;</q>`)
+
+func tokens(src string) string {
 	var s scanner.Scanner
 	fset := token.NewFileSet()
 	file := fset.AddFile("", -1, len(src))
@@ -241,8 +272,19 @@ func highlight(src string) string {
 		}
 		if tag == "" {
 			b.WriteString(html.EscapeString(lit))
+			if tok == token.LPAREN && !strings.HasPrefix(src[at:], ")") {
+				b.WriteString("<wbr>")
+			}
 		} else {
-			b.WriteString("<" + tag + ">" + html.EscapeString(lit) + "</" + tag + ">")
+			lit = html.EscapeString(lit)
+			if tag == "u" {
+				lit = quotes.Replace(lit)
+			}
+			open := tag
+			if tag == "u" && len(lit) < 40 {
+				open += ` class="n"` // stays in one piece
+			}
+			b.WriteString("<" + open + ">" + lit + "</" + tag + ">")
 		}
 	}
 	return b.String() + html.EscapeString(src[at:])

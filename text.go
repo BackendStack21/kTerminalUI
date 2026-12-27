@@ -168,7 +168,7 @@ func wrap(s string, w int) (end, resume int) {
 			return i, i + 1
 		}
 		_, n, cw := next(s[i:])
-		if col+cw > w && i > 0 {
+		if col+cw > w && cw > 0 && i > 0 {
 			switch {
 			case s[i] == ' ':
 				return i, i + 1
@@ -213,8 +213,9 @@ func (l *lines) layout(text string, width int) {
 			return
 		}
 		keep = l.find(commonPrefix(l.text, text))
-		// Where a line was wrapped depends on what is on the next one.
-		for n := 0; n < 3 && !l.at[keep].first; n++ {
+		// Where a line was wrapped depends on what is on the next one, and a
+		// character that was incomplete may be spread over several.
+		for n := 0; n < utf8.UTFMax && !l.at[keep].first; n++ {
 			keep--
 		}
 		i, l.n, first = l.at[keep].start, l.at[keep].num, l.at[keep].first

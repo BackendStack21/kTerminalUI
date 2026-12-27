@@ -80,10 +80,15 @@ func build(dir string) ([]byte, error) {
 	type section struct{ ID, Title, Intro, Preview, Code, API string }
 	var sections []section
 	movies := map[string]*movie{}
+	program, err := example(filepath.Join(dir, "README.md"))
+	if err != nil {
+		return nil, err
+	}
+	code["counter"] = program
 	for _, d := range demos(tmp) {
 		m := record(d)
 		s := section{ID: d.id, Title: d.title, Intro: d.intro, Preview: m.html(d), Code: highlight(code[d.id])}
-		if s.Code == "" {
+		if s.Code == "" && d.id != "monitor" {
 			return nil, fmt.Errorf("no code for %s", d.id)
 		}
 		for _, name := range d.api {
@@ -127,7 +132,7 @@ func build(dir string) ([]byte, error) {
 		return nil, err
 	}
 	var b bytes.Buffer
-	funcs := template.FuncMap{"num": func(n int) string {
+	funcs := template.FuncMap{"inc": func(n int) int { return n + 1 }, "num": func(n int) string {
 		if n < 1000 {
 			return strconv.Itoa(n)
 		}
@@ -135,7 +140,7 @@ func build(dir string) ([]byte, error) {
 	}}
 	err = template.Must(template.New("").Funcs(funcs).Parse(page)).Execute(&b, map[string]any{
 		"Style": style, "Player": player, "Movies": strings.ReplaceAll(string(data), "</", `<\/`),
-		"Counter": sections[0], "Sections": sections[1:], "Rest": rest, "Source": src, "Bench": bench,
+		"Monitor": sections[0], "Counter": sections[1], "Sections": sections[2:], "Rest": rest, "Source": src, "Bench": bench,
 		"Link": source,
 	})
 	return b.Bytes(), err
@@ -143,10 +148,12 @@ func build(dir string) ([]byte, error) {
 
 // movie is a recorded session.
 type movie struct {
-	Frames []frame `json:"f"`
+	Frames []frame           `json:"f"`
+	Start  map[string]string `json:"s,omitempty"` // rows of the beginning, where the poster differs
 
-	first *pic
-	rows  []string
+	rows []string // of the poster
+	key  string
+	sent int
 }
 
 type frame struct {
@@ -173,11 +180,21 @@ func record(d demo) *movie {
 		}
 		return rows
 	}
-	m.first, _ = show()
-	m.rows = rows(m.first)
-	last := m.rows
-	for _, s := range d.script {
-		f := frame{Wait: int(s.after / time.Millisecond), Rows: map[string]string{}}
+	changed := func(from, to []string) map[string]string {
+		c := map[string]string{}
+		for y := range to {
+			if from[y] != to[y] {
+				c[strconv.Itoa(y)] = to[y]
+			}
+		}
+		return c
+	}
+	p, n := show()
+	first := rows(p)
+	m.rows, m.sent = first, n
+	last := first
+	for i, s := range d.script {
+		f := frame{Wait: int(s.after / time.Millisecond)}
 		if s.do != nil {
 			s.do()
 		} else {
@@ -187,29 +204,50 @@ func record(d demo) *movie {
 		p, n := show()
 		f.Bytes = n
 		now := rows(p)
-		for y := range now {
-			if now[y] != last[y] {
-				f.Rows[strconv.Itoa(y)] = now[y]
-			}
-		}
+		f.Rows = changed(last, now)
 		last = now
+		if i+1 == d.poster {
+			m.rows, m.key, m.sent = now, f.Key, n
+		}
 		m.Frames = append(m.Frames, f)
 	}
+	m.Start = changed(m.rows, first)
 	return m
 }
 
 func (m *movie) html(d demo) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `<figure class="term" data-demo="%s"><svg viewBox="-10 -10 %d %d" style="max-width:%dpx" role="img" aria-label="%s"><g>`,
-		d.id, d.w*cw+20, d.h*ch+20, d.w*cw+20, html.EscapeString("Preview of "+strings.TrimSpace(d.title+" "+d.id)))
+	fmt.Fprintf(&b, `<figure class="term" data-demo="%s" style="max-width:%dpx"><svg viewBox="-10 -10 %d %d" role="img" aria-label="%s"><g>`,
+		d.id, d.w*cw+20, d.w*cw+20, d.h*ch+20, html.EscapeString("Recording of "+or(d.title, d.id)+". "+d.intro))
 	for y, r := range m.rows {
 		fmt.Fprintf(&b, `<g transform="translate(0 %d)">%s</g>`, y*ch, r)
 	}
 	b.WriteString("</g></svg>")
 	if len(m.Frames) > 0 {
-		b.WriteString(`<figcaption hidden><button type="button">Play</button><kbd></kbd><span></span></figcaption>`)
+		fmt.Fprintf(&b, `<figcaption hidden><button type="button">Play</button><kbd>%s</kbd><span>%s sent</span></figcaption>`, html.EscapeString(m.key), plural(m.sent, "byte"))
 	}
 	return b.String() + "</figure>"
+}
+
+func plural(n int, what string) string {
+	if n != 1 {
+		what += "s"
+	}
+	return commas(strconv.Itoa(n)) + " " + what
+}
+
+// example returns the complete program in the README.
+func example(name string) (string, error) {
+	src, err := os.ReadFile(name)
+	if err != nil {
+		return "", err
+	}
+	_, s, ok := strings.Cut(string(src), "```go\npackage main\n")
+	s, _, end := strings.Cut(s, "\n```")
+	if !ok || !end {
+		return "", fmt.Errorf("no program in %s", name)
+	}
+	return "package main\n" + s, nil
 }
 
 // methods renders some methods of a type, which appear again with the type itself.
@@ -233,14 +271,13 @@ type code struct {
 	Unsafe       int
 	Imports      []string
 	Fuzz         []string
-	Map          string // of all lines, as SVG
-	W, H         int
 }
 
 type file struct {
 	Name, About string
 	Lines       int
-	Unsafe      []int // line numbers
+	Unsafe      []int  // line numbers
+	Map         string // a picture with a stroke for every line
 	kinds       []lineKind
 }
 
@@ -280,6 +317,7 @@ func readSource(dir string) (*code, error) {
 			return nil, fmt.Errorf("what is %s about?", f.Name)
 		}
 		f.scan(src, imports)
+		f.draw()
 		c.Lines += n
 		c.Unsafe += len(f.Unsafe)
 		c.Files = append(c.Files, f)
@@ -289,7 +327,6 @@ func readSource(dir string) (*code, error) {
 		c.Imports = append(c.Imports, i)
 	}
 	sort.Strings(c.Imports)
-	c.draw()
 	return c, nil
 }
 
@@ -330,37 +367,28 @@ func (f *file) scan(src []byte, imports map[string]bool) {
 	}
 }
 
-// draw makes a map with a stroke for every line of code.
-func (c *code) draw() {
-	const perCol, colW, lineH = 232, 46, 2
-	var b strings.Builder
-	at := 0
-	for _, f := range c.Files {
-		if at%perCol > perCol-20 { // do not begin at the very bottom
-			at += perCol - at%perCol
+// draw makes a map with a stroke for every line, in columns.
+func (f *file) draw() {
+	const perCol, colW = 130, 40
+	var paths [3]strings.Builder
+	for i, k := range f.kinds {
+		w := min(k.width, 80-k.indent) * 9 / 20
+		if k.kind == 2 {
+			w = max(w, 20)
 		}
-		var paths [3]strings.Builder
-		for _, k := range f.kinds {
-			x, y := at/perCol*colW, at%perCol*lineH
-			w := min(k.width, 80-k.indent) / 2
-			if k.kind == 2 {
-				w = max(w, 24)
-			}
-			if w > 0 {
-				fmt.Fprintf(&paths[k.kind], "M%d %dh%d", x+k.indent/2, y+1, w)
-			}
-			at++
+		if w > 0 {
+			fmt.Fprintf(&paths[k.kind], "M%d %gh%d", i/perCol*colW+k.indent*9/20, float64(i%perCol)*1.6+1, w)
 		}
-		fmt.Fprintf(&b, `<a href="%s%s"><title>%s, %d lines: %s</title>`, source, f.Name, f.Name, f.Lines, f.About)
-		for i, class := range []string{"code", "comment", "unsafe"} {
-			if paths[i].Len() > 0 {
-				fmt.Fprintf(&b, `<path class="%s" d="%s"/>`, class, paths[i].String())
-			}
-		}
-		b.WriteString("</a>")
-		at += 5
 	}
-	c.Map, c.W, c.H = b.String(), (at/perCol+1)*colW, perCol*lineH
+	w, h := (f.Lines-1)/perCol*colW+36, float64(min(f.Lines, perCol))*1.6+1
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg viewBox="0 0 %d %g" style="--w:%[1]dpx" aria-hidden="true">`, w, h)
+	for i, class := range []string{"code", "comment", "unsafe"} {
+		if paths[i].Len() > 0 {
+			fmt.Fprintf(&b, `<path class="%s" d="%s"/>`, class, paths[i].String())
+		}
+	}
+	f.Map = b.String() + "</svg>"
 }
 
 // numbers is the table of benchmark results in the README.
@@ -369,12 +397,16 @@ type numbers struct {
 	Heads []string
 	Rows  []row
 	Times []scene
+	Mods  scene // modules pulled in
 }
 
 type row struct {
+	Kind  string // what is measured, on the first row of a group
+	Span  int    // rows in the group
 	What  string
 	Cells []string
 	Best  []bool
+	rest  string // of the cell with the kind
 }
 
 type scene struct {
@@ -384,7 +416,8 @@ type scene struct {
 
 type bar struct {
 	Name, Value string
-	Percent     float64
+	Percent     float64 // of the longest bar of all scenes
+	Own         float64 // of the longest bar of this scene
 }
 
 func readNumbers(name string) (*numbers, error) {
@@ -400,7 +433,7 @@ func readNumbers(name string) (*numbers, error) {
 	n := &numbers{About: strings.ReplaceAll(about, "\n", " ")}
 	table, _, _ := strings.Cut(s, "\n\n")
 	most := 0.0
-	kind := ""
+	kind, first := "", 0
 	for i, line := range strings.Split(table, "\n") {
 		cells := strings.Split(strings.Trim(line, "|"), "|")
 		for i := range cells {
@@ -408,38 +441,77 @@ func readNumbers(name string) (*numbers, error) {
 		}
 		switch i {
 		case 0:
-			n.Heads = cells[1:]
+			for _, h := range cells[1:] {
+				n.Heads = append(n.Heads, strings.Replace(h, "kTerminalUI", "ktui", 1))
+			}
 			continue
 		case 1:
 			continue
 		}
 		r := row{What: html.EscapeString(cells[0])}
 		if strings.HasPrefix(r.What, "**") {
-			kind = strings.Trim(strings.SplitAfter(r.What, "** ")[0], "* ")
-			r.What = strings.Replace(strings.Replace(r.What, "**", "<b>", 1), "**", "</b>", 1)
+			kind, r.What, _ = strings.Cut(strings.TrimPrefix(r.What, "**"), "**")
+			r.Kind, r.rest, r.What = capital(kind), r.What, strings.TrimLeft(r.What, " ,")
+			first = len(n.Rows)
 		}
-		sc := scene{What: strings.TrimPrefix(strings.TrimPrefix(cells[0], "**time** "), "when ")}
+		r.What = capital(strings.TrimPrefix(r.What, "when "))
+		if r.Kind == "" {
+			n.Rows[first].Span++
+		} else {
+			r.Span = 1
+		}
+		sc := scene{What: r.What}
 		for j, c := range cells[1:] {
 			v := strings.Trim(c, "*")
-			r.Cells, r.Best = append(r.Cells, v), append(r.Best, v != c)
-			if kind == "time" {
-				us, err := strconv.ParseFloat(strings.TrimSuffix(v, " µs"), 64)
+			r.Cells, r.Best = append(r.Cells, commas(v)), append(r.Best, v != c)
+			if kind == "time" || kind == "modules" {
+				x, err := strconv.ParseFloat(strings.TrimSuffix(v, " µs"), 64)
 				if err != nil {
 					return nil, err
 				}
-				most = max(most, us)
-				sc.Bars = append(sc.Bars, bar{n.Heads[j], v, us})
+				if kind == "time" {
+					most = max(most, x)
+				}
+				sc.Bars = append(sc.Bars, bar{n.Heads[j], commas(v), x, x})
 			}
 		}
-		if kind == "time" {
+		switch kind {
+		case "time":
 			n.Times = append(n.Times, sc)
+		case "modules":
+			n.Mods = sc
 		}
 		n.Rows = append(n.Rows, r)
 	}
-	for _, s := range n.Times {
+	if n.Mods.Bars == nil || n.Mods.Bars[0].Own != 0 || len(n.Times) < 3 {
+		return nil, fmt.Errorf("the numbers in %s do not support the headline", name)
+	}
+	for _, s := range append(n.Times, n.Mods) {
+		own := 0.0
+		for _, b := range s.Bars {
+			own = max(own, b.Own)
+		}
 		for i := range s.Bars {
-			s.Bars[i].Percent = s.Bars[i].Percent / most * 100
+			s.Bars[i].Percent *= 100 / most
+			s.Bars[i].Own *= 100 / own
+		}
+	}
+	for i := range n.Rows {
+		if r := &n.Rows[i]; r.Span == 1 { // needs no heading
+			r.What = "<b>" + r.Kind + "</b>" + r.rest
 		}
 	}
 	return n, nil
 }
+
+func capital(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+var thousands = regexp.MustCompile(`\b(\d{1,3})(\d{3})\b`)
+
+// commas writes 1240 µs as 1,240 µs, as the rest of the page does.
+func commas(s string) string { return thousands.ReplaceAllString(s, "$1,$2") }

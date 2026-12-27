@@ -143,6 +143,9 @@ const pasteEnd = "\x1b[201~"
 
 func (d *decoder) feed(b []byte) {
 	if d.off >= len(d.buf)-d.off {
+		if cap(d.buf) > 1<<16 && len(d.buf)-d.off < 1<<12 {
+			d.buf, d.off = bytes.Clone(d.buf[d.off:]), 0 // after a large paste
+		}
 		d.buf, d.off = d.buf[:copy(d.buf, d.buf[d.off:])], 0
 	}
 	d.buf = append(d.buf, b...)
@@ -177,9 +180,6 @@ func (d *decoder) next(final bool) (Event, bool) {
 			}
 			ev := d.paste(d.scanned + i)
 			d.off += len(pasteEnd)
-			if cap(d.buf) > 1<<16 && d.off == len(d.buf) {
-				d.buf, d.off = nil, 0
-			}
 			return ev, true
 		}
 		ev, n := parse(b, final)
@@ -249,7 +249,18 @@ func parseEsc(b []byte, final bool) (Event, int) {
 		}
 		if len(b) == 2 || b[2] != '[' && b[2] != 'O' {
 			return press(KeyEsc), 1
-		} // else some terminals put another Esc before a sequence for Alt
+		}
+		// Some terminals put another Esc before the sequence of a key for Alt.
+		// If it is not one of these, it is a key press of its own.
+		ev, n := parse(b[1:], final)
+		if n == 0 && !final {
+			return Event{}, 0
+		}
+		if ev.Kind != EventKey || ev.Key&mods != 0 {
+			return press(KeyEsc), 1
+		}
+		ev.Key |= Alt
+		return ev, n + 1
 	case ']', 'P':
 		// Not Alt but a late reply to a program that ran before, if what
 		// follows looks like it. It must not be taken for typing.
@@ -257,7 +268,8 @@ func parseEsc(b []byte, final bool) (Event, int) {
 			return Event{}, 0
 		}
 		if len(b) > 2 && (b[2] >= '0' && b[2] <= '9' || b[1] == 'P' && strings.IndexByte(">!$+", b[2]) >= 0) {
-			for i := 2; i < len(b); i++ {
+			i := 2
+			for ; i < len(b) && (b[i] >= ' ' || b[i] == 7 || b[i] == 0x1b); i++ {
 				switch {
 				case b[i] == 7:
 					return Event{}, i + 1
@@ -268,10 +280,13 @@ func parseEsc(b []byte, final bool) (Event, int) {
 					return Event{}, i
 				}
 			}
-			if len(b) > 1<<16 {
-				return Event{}, len(b)
+			switch {
+			case i < len(b): // there are no control characters in replies
+			case i > 1<<16:
+				return Event{}, i
+			default:
+				return Event{}, 0
 			}
-			return Event{}, 0
 		}
 	case '[':
 		if len(b) > 2 || !final {

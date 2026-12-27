@@ -124,6 +124,7 @@ type Screen struct {
 
 	clusters []string // interned multi-rune grapheme clusters
 	ids      map[string]rune
+	most     int // of these before cleaning up
 
 	repaint        bool // erase the terminal before the next frame
 	curX, curY     int  // cursor wanted for this frame, curY < 0 is hidden
@@ -165,15 +166,16 @@ func (s *Screen) Clear() {
 	clear(s.back)
 	s.wide = false
 	s.curY = -1
-	if len(s.clusters) > 4096 {
-		// Bound the intern table. Its ids are about to be reused, so forget
-		// what the front buffer says is on the terminal.
-		clear(s.clusters)
-		s.clusters = s.clusters[:0]
-		clear(s.ids)
-		for i := range s.front {
-			s.front[i].r = unknown
+	if len(s.clusters) > max(s.most, 4096) {
+		// Bound the intern table by keeping only what the terminal shows.
+		old := s.clusters
+		s.clusters, s.ids = nil, nil
+		for i, c := range s.front {
+			if c.r >= clusterLo {
+				s.front[i].r = s.intern(old[c.r-clusterLo])
+			}
 		}
+		s.most = 2 * len(s.clusters)
 	}
 }
 

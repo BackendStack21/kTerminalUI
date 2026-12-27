@@ -53,11 +53,13 @@ func narrows(g string) bool {
 
 // parts splits a sequence of emoji.
 func parts(g string) (list []string) {
+	joined := false
 	for _, r := range g {
-		if r >= 0x1f000 && r < 0x20000 || list == nil {
+		if r >= 0x1f000 && r < 0x20000 || list == nil || joined {
 			list = append(list, "")
 		}
 		list[len(list)-1] += string(r)
+		joined = r == 0x200d
 	}
 	return list
 }
@@ -326,7 +328,7 @@ func TestHalves(t *testing.T) {
 	s.Render(nil)
 	s.Clear()
 	s.View().Print(0, 0, Style{}, "ab⚠️ c")
-	if got, want := string(s.Render(nil)), "\x1b[?2026h\x1b[1;2Hb\x1b[3X⚠️\x1b[1;5H c\x1b[?2026l"; got != want {
+	if got, want := string(s.Render(nil)), "\x1b[?2026h\x1b[1;2Hb\x1b[1;3H\x1b[3X⚠️\x1b[1;5H c\x1b[?2026l"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
