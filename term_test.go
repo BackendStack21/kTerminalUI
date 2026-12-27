@@ -5,6 +5,7 @@ package ktui
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -111,9 +112,25 @@ func (p *pty) resize(w, h uint16) {
 }
 
 func (p *pty) typed(s string) {
-	if _, err := syscall.Write(p.master, []byte(s)); err != nil {
+	if err := p.write(s); err != nil {
 		p.t.Fatal(err)
 	}
+}
+
+// write writes all of s, which some systems do not do at once.
+func (p *pty) write(s string) error {
+	for s != "" {
+		n, err := syscall.Write(p.master, []byte(s))
+		if n > 0 {
+			s = s[n:]
+		}
+		if err == syscall.EAGAIN {
+			time.Sleep(time.Millisecond)
+		} else if err != nil && err != syscall.EINTR {
+			return err
+		}
+	}
+	return nil
 }
 
 // expect waits until the program has written s, or what it wrote turns into s.
@@ -364,7 +381,7 @@ func TestOpen(t *testing.T) {
 			os.Stderr.WriteString(err.Error())
 			os.Exit(1)
 		}
-		term.Run(func(v View) { v.Print(0, 0, Style{}, "child is up") },
+		err = term.Run(func(v View) { v.Print(0, 0, Style{}, "child is up") },
 			func(ev Event) bool {
 				switch ev.Key {
 				case 's':
@@ -376,6 +393,7 @@ func TestOpen(t *testing.T) {
 				}
 				return ev.Key != 'q'
 			})
+		fmt.Fprintln(os.Stderr, "ended with", err)
 		os.Exit(42)
 	}
 	p, cmd, stderr := startChild(t)

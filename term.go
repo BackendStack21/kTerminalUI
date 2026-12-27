@@ -201,9 +201,10 @@ func (t *Term) wake() {
 func (t *Term) enter() error {
 	// If another job has the terminal, changing its settings would get us stopped
 	// inside of the system call, where not even a signal could make us return.
-	// So stop here instead. If that does not work there is no job control.
-	for i := 0; i < 20 && t.background(); i++ {
-		time.Sleep(pauseEnd / 2) // for signals to arrive
+	// So stop here instead, but take time to notice the signal that comes with
+	// being continued. If stopping does not work there is no job control.
+	for i := 1; i <= 100 && t.background(); i++ {
+		time.Sleep(pauseEnd / 5)
 		t.mu.Lock()
 		quit := !t.quit.IsZero()
 		t.mu.Unlock()
@@ -211,7 +212,7 @@ func (t *Term) enter() error {
 			t.done = true
 			return ErrTerminated
 		}
-		if t.background() {
+		if i%50 == 0 && t.background() {
 			syscall.Kill(0, syscall.SIGTTOU)
 		}
 	}

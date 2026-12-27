@@ -49,8 +49,22 @@ func TestAgainstTmux(t *testing.T) {
 		"\x1b[2J\x1b[31mhostile", "\u009b2J", "a\nb\tc", "x\u202ey\u200bz", "\xff\xfe", "\x1b]0;title\x07", "\x0e\x0f\x05",
 		"☰x☲", "☰☰", "䷀", "❤️CDEF", "⚠️  disk", "🇩🇪🇫🇷", "👍🏽!", "👩‍💻 x", "ab\u061ccd", "\u180e", "\U000e0001",
 	}
-	// Characters that are wide, but not for this version of tmux.
-	narrow := strings.NewReplacer("☰", "☰ ", "☲", "☲ ", "❤️", "❤️ ", "⚠️", "⚠️ ")
+	// Find characters that are wide, but not for this version of tmux.
+	var pairs []string
+	for i, c := range []string{"☰", "☲", "䷀", "❤️", "⚠️"} {
+		row := "\x1b[" + strconv.Itoa(i+1) + "H"
+		out.WriteString(row + c + row[:len(row)-1] + ";3HX")
+		show := ""
+		for try := 0; !strings.HasSuffix(show, "X") && try < 200; try++ {
+			time.Sleep(5 * time.Millisecond)
+			show = strings.Split(tmux("capture-pane", "-p"), "\n")[i]
+		}
+		if show == c+" X" {
+			pairs = append(pairs, c, c+" ")
+		}
+	}
+	t.Logf("narrow: %q", pairs)
+	narrow := strings.NewReplacer(pairs...)
 	seed := time.Now().UnixNano()
 	r := rand.New(rand.NewSource(seed))
 	s := ktui.NewScreen(w, h)
@@ -104,7 +118,7 @@ func TestAgainstTmux(t *testing.T) {
 	}
 }
 
-// same compares two rows, apart from trailing blanks. What tmux 3.4 makes of
+// same compares two rows, apart from trailing blanks. What tmux makes of
 // flags, skin tones and joined emoji varies, so in rows with any of these only the
 // rest is compared.
 func same(got, want string) bool {

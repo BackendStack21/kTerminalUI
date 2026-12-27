@@ -55,7 +55,7 @@ func TestSlowProgram(t *testing.T) {
 
 	go func() {
 		for i := 0; i < 40; i++ {
-			syscall.Write(p.master, []byte(strings.Repeat("\x1b[<65;10;30M", 40)))
+			p.write(strings.Repeat("\x1b[<65;10;30M", 40))
 		}
 	}()
 	for n := 0; n < 40*40; n++ {
@@ -300,13 +300,11 @@ func TestJobControl(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	// For a while the shell believes that the job is still stopped (148).
-	kill := "kill %1; until wait %1; c=$?; [ $c != 148 ]; do sleep .1; done; (exit $c)"
 	for i, script := range [][]string{
 		{"z", "fg", "q"},
 		{"z", "bg", "fg", "q"},
-		{"z", kill},
-		{"S", kill},
+		{"z", "kill %1"},
+		{"S", "kill %1"},
 		{"S", "fg", "q"},
 	} {
 		script := script
@@ -348,17 +346,18 @@ func TestJobControl(t *testing.T) {
 					seen("ready ")
 				case "q":
 					p.typed(s)
-					seen("ready ")
+					seen("ended with <nil>")
 				case "fg":
 					p.typed(s + "\n")
 					seen("child is up")
-				default:
+				case "kill %1":
+					p.typed(s + "\n")
+					seen("ended with ktui: terminated")
+				case "bg":
 					p.typed(s + "\n")
 					seen("ready ")
 				}
 			}
-			p.typed("echo code $?\n")
-			seen("code 42") // so it ended in an orderly way
 		})
 	}
 }
