@@ -184,6 +184,13 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 		if x+1 < len(b) && b[x+1].r == tail {
 			n = 2
 		}
+		if c.r >= utf8.RuneSelf {
+			if sure = settled(c.r); !sure && n == 2 {
+				// If the terminal finds it narrow, whatever is in the
+				// second cell would stay.
+				out = append(out, "\x1b[2X"...)
+			}
+		}
 		switch {
 		case c.r <= 0:
 			out = append(out, ' ')
@@ -191,10 +198,8 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 			out = append(out, byte(c.r))
 		case c.r < clusterLo:
 			out = utf8.AppendRune(out, c.r)
-			sure = c.r < 0x1f000
 		default:
 			g := s.clusters[c.r-clusterLo]
-			sure = false
 			if r, _ := utf8.DecodeRuneInString(g); x+n == len(b) && !pictographic(r) {
 				// Without auto-wrap the cursor stays on the last column, and
 				// some terminals (tmux) then add combining characters to the
@@ -210,12 +215,23 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 		x += n
 		s.cx = x
 		if !sure {
-			// Terminals disagree about the width of emoji and clusters.
-			// Reposition explicitly instead of trusting this one's opinion.
+			// Do not rely on where the cursor is now, and if the terminal
+			// finds it wide, repair the next cell.
 			s.cx = -1
+			if x < len(b) {
+				f[x].r = unknown
+			}
 		}
 	}
 	return out
+}
+
+// settled reports whether all terminals can be expected to agree on the width of
+// r. They do not for emoji, for symbols some of which became wide in recent
+// versions of Unicode, for scripts with complex shaping, and for clusters.
+func settled(r rune) bool {
+	return r < 0x900 || r >= 0x1e00 && r < 0x2190 || r >= 0x2500 && r < 0x25a0 || r >= 0x2800 && r < 0x2900 ||
+		r >= 0x2e80 && r < 0xa000 && r != 0x303f || r >= 0xac00 && r < 0xd7a4 || r >= 0xff00 && r < 0xfff0
 }
 
 // plain reports whether cells are all ASCII in the current pen.

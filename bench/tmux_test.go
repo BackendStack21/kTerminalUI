@@ -47,7 +47,9 @@ func TestAgainstTmux(t *testing.T) {
 	texts := []string{
 		"hello world", "a  b", "世界你好", "e\u0301a\u0308", "한국어", "─┼═", "ｶﾀｶﾅ", "👍", "🚀 go", "   ",
 		"\x1b[2J\x1b[31mhostile", "\u009b2J", "a\nb\tc", "x\u202ey\u200bz", "\xff\xfe", "\x1b]0;title\x07", "\x0e\x0f\x05",
+		"☱x☲", "☱☱", // wide since Unicode 16, but not for this tmux
 	}
+	trigrams := strings.NewReplacer("☱", "☱ ", "☲", "☲ ")
 	seed := time.Now().UnixNano()
 	r := rand.New(rand.NewSource(seed))
 	s := ktui.NewScreen(w, h)
@@ -77,7 +79,10 @@ func TestAgainstTmux(t *testing.T) {
 		if _, err := out.Write(s.Render(nil)); err != nil {
 			t.Fatal(err)
 		}
-		want := s.String()
+		want := strings.Split(trigrams.Replace(s.String()), "\n")
+		for i := range want {
+			want[i] = strings.TrimRight(want[i], " ")
+		}
 		var got string
 		for try := 0; ; try++ {
 			lines := strings.Split(tmux("capture-pane", "-p"), "\n")
@@ -86,11 +91,11 @@ func TestAgainstTmux(t *testing.T) {
 			}
 			got = strings.Join(lines, "\n")
 			pos := tmux("display", "-p", "#{cursor_x},#{cursor_y}")
-			if got == want && strings.TrimSpace(pos) == strconv.Itoa(cx)+","+strconv.Itoa(cy) {
+			if got == strings.Join(want, "\n") && strings.TrimSpace(pos) == strconv.Itoa(cx)+","+strconv.Itoa(cy) {
 				break
 			}
 			if try == 50 {
-				g, w := strings.Split(got, "\n"), strings.Split(want, "\n")
+				g, w := strings.Split(got, "\n"), want
 				for y := 0; y < h; y++ {
 					if g[y] != w[y] {
 						t.Errorf("row %d\n got %q\nwant %q", y, g[y], w[y])

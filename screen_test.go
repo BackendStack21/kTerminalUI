@@ -135,6 +135,16 @@ func (e *emulator) csi(params string, final byte) {
 				e.text[i], e.style[i] = " ", e.pen()
 			}
 		}
+	case final == 'X':
+		for i := e.y*e.w + e.x; i < e.y*e.w+e.x+p[0]; i++ {
+			if e.text[i] == "" && i == e.y*e.w+e.x {
+				e.text[i-1] = " "
+			}
+			if i+1 < len(e.text) && e.text[i+1] == "" {
+				e.text[i+1] = " "
+			}
+			e.text[i], e.style[i] = " ", e.pen()
+		}
 	case final == 'K' && params == "":
 		if e.x >= e.w {
 			e.t.Fatal("erase with pending wrap")
