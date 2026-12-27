@@ -66,6 +66,8 @@ func TestMarkdown(t *testing.T) {
 		{"not addresses", 60, "a <**b** c f<T:Clone>(x) <@user> <!--a:b--> <a@b.c> <a@> <1a:b>", []string{"a <b{b} c f<T:Clone>(x) <@user> <!--a:b--> u{a@b.c} <a@> <1a:b>"}},
 		{"titles", 60, "[a](b (t)) [c](d 't') [e](f (g(h))", []string{"u{a}d{ (b)} u{c}d{ (d)} [e](f (g(h))"}},
 		{"indented after a table", 20, "a|b\n-|-\n    ```\n    # x\n\n**y**", []string{"b{a}  d{ │ }b{b}", "d{────┼──}", "```", "# x", "", "b{y}"}},
+		{"runs of blanks", 12, "a" + strings.Repeat(" ", 99) + "b  c `d  e" + strings.Repeat(" ", 99) + "f`", []string{"a           ", "b  c c{d  e   }", "c{f}"}},
+		{"blanks in cells", 20, "a|b\n-|-\nc" + strings.Repeat(" ", 99) + "d|e", []string{"b{a}               d{ │ }b{b}", "d{─────────────────┼──}", "c               d{ │ }e", "d               d{ │ }"}},
 		{"empty items", 20, "-\n- a\n-\n\n  b", []string{"• ", "• a", "• ", "", "b"}},
 		{"not a list", 20, "a\n2. b\n-c", []string{"a 2. b -c"}},
 		{"quote", 12, "> a\nb\n>\n> > c dddd eeee\n\n> f", []string{"d{│ }a b", "d{│ }", "d{│ │ }c dddd", "d{│ │ }eeee", "", "d{│ }f"}},
@@ -198,6 +200,22 @@ func TestMarkdownBombs(t *testing.T) {
 			if n := len(m.Shown()); n > 100*len(s) {
 				t.Errorf("%q becomes %d times as long", name, n/len(s))
 			}
+		}
+	}
+}
+
+func TestMarkdownResize(t *testing.T) {
+	var m Markdown
+	text := strings.Repeat("\\\n", 50) + "a" + strings.Repeat(" ", 999) + "b\n" + strings.Repeat("c\n\n", 50)
+	wide, narrow := NewScreen(40, 5), NewScreen(15, 5)
+	m.Draw(wide.View(), text)
+	for top := 0; top < m.Lines()-5; top++ {
+		m.Top = top
+		m.Draw(wide.View(), text)
+		m.Draw(narrow.View(), text)
+		m.Draw(wide.View(), text)
+		if m.Top != top {
+			t.Errorf("scrolled from %d to %d", top, m.Top)
 		}
 	}
 }

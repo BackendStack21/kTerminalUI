@@ -504,7 +504,13 @@ func (p *markdown) flow(s string, spans []Span) {
 				n++
 			}
 		}
-		if i += resume; i == len(s) {
+		if resume > end && s[i+end] == '\n' {
+			n++
+		}
+		if i += resume; i < len(s) {
+			i += blanks(s[i:]) // rather than have rows of them
+		}
+		if i == len(s) {
 			p.end(n + 1)
 			return
 		}
@@ -645,6 +651,7 @@ func (p *markdown) grid(table [][]string) {
 				blanks -= left
 				c.spans = p.part(c.s, c.spans, c.at, c.at+end)
 				c.at += resume
+				c.at = len(c.s) - len(strings.TrimLeft(c.s[c.at:], " "))
 				n += resume
 				more = more || c.at < len(c.s)
 			}
