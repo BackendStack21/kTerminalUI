@@ -3,14 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ktui: a zero-dependency terminal UI library for Go</title>
-<meta name="description" content="A zero-dependency terminal UI library for Go: fifteen components, {{num .Source.Lines}} lines to audit, {{(index (index .Bench.Times 2).Bars 0).Value}} a frame. For Linux and macOS.">
-<link rel="canonical" href="https://ktui.21no.de/">
-<meta property="og:title" content="ktui: a zero-dependency terminal UI library for Go">
-<meta property="og:description" content="Zero-dependency: fifteen components, {{num .Source.Lines}} lines to audit, {{(index (index .Bench.Times 2).Bars 0).Value}} a frame. For Linux and macOS.">
-<meta property="og:url" content="https://ktui.21no.de/">
+<title>{{.Title}}</title>
+<meta name="description" content="{{.About}}">
+<link rel="canonical" href="{{.Site}}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ktui">
+<meta property="og:title" content="{{.Title}}">
+<meta property="og:description" content="{{.About}}">
+<meta property="og:url" content="{{.Site}}">
+<meta property="og:image" content="{{.Site}}card.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Terminal UI for Go, zero dependencies. A process monitor drawn with ktui, with charts and a table.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{.Title}}">
+<meta name="twitter:description" content="{{.About}}">
+<meta name="twitter:image" content="{{.Site}}card.png">
+<meta name="twitter:image:alt" content="Terminal UI for Go, zero dependencies. A process monitor drawn with ktui, with charts and a table.">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314161c'/%3E%3Crect x='8' y='7' width='5' height='18' fill='%23ff6a3d'/%3E%3C/svg%3E">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="alternate" type="text/plain" href="llms.txt" title="For coding agents">
 <link rel="preload" href="fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 {{.Style}}</style>
@@ -33,7 +47,7 @@
   <div class="top">
     <div class="pitch">
       <h1><span>Terminal UI for Go.</span> <span>Zero dependencies.</span> <span>{{num .Source.Lines}} lines to read.</span> <span>{{with index .Bench.Times 2}}{{(index .Bars 0).Value}}{{end}} a frame.</span></h1>
-      <p class="lead">ktui is a library of fifteen components for full-screen programs on Linux and macOS.</p>
+      <p class="lead">ktui is a TUI library: fifteen components for full-screen programs on Linux and macOS.</p>
       <div class="cmd"><code>go get github.com/<wbr>BackendStack21/<wbr>kTerminalUI</code><button type="button" data-copy="go get github.com/BackendStack21/kTerminalUI" hidden>Copy</button></div>
     </div>
     {{.Monitor.Preview}}
@@ -138,8 +152,10 @@
 
 <footer>
   <p>ktui is free software under the <a href="{{.Link}}LICENSE">MIT license</a>, by <a href="https://github.com/BackendStack21">BackendStack21</a>. For Linux and macOS, Go 1.21 or later. Not included: Windows, inline mode, right-to-left text.</p>
+  <p>For coding agents: <a href="llms.txt">llms.txt</a>, and <a href="llms-full.txt">all of the API as text</a>.</p>
   <p>Set in Space Grotesk, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
 </footer>
+<script type="application/ld+json">{{.LD}}</script>
 <script type="application/json" id="movies">{{.Movies}}</script>
 <script>
 {{.Player}}</script>

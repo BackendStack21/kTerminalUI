@@ -164,6 +164,12 @@ Not included: Windows, inline (non-full-screen) mode, right-to-left text, and es
 sequences in text (use styles). A terminal that draws an emoji sequence wider than two
 columns may show remains next to it until that part is redrawn.
 
+## For coding agents
+
+[ktui.21no.de/llms.txt](https://ktui.21no.de/llms.txt) says what they tend to get
+wrong, and [llms-full.txt](https://ktui.21no.de/llms-full.txt) is the API with code for
+every component. Both are generated from the source.
+
 ## License
 
 [MIT](LICENSE). The page in `docs` is made by `go run ./internal/site`.

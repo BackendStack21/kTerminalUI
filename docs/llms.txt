@@ -1,0 +1,96 @@
+# ktui
+
+> A terminal UI (TUI) library for Go with zero dependencies: 15 components for full-screen programs on Linux and macOS, in 4,699 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
+
+Install: `go get github.com/BackendStack21/kTerminalUI`
+
+What to know before writing code with it:
+
+- Import it as ktui: `import ktui "github.com/BackendStack21/kTerminalUI"`. It needs Go 1.21 and Linux or macOS. There is nothing else to install; do not add other modules for styling or components.
+- It is immediate mode, not the Elm architecture of Bubble Tea: no Model, no Init, Update or View methods, no messages, no commands. `t.Run(draw, handle)` takes two functions. draw paints the whole screen from your variables each time, handle changes the variables and returns false to quit.
+- Widgets are plain structs whose zero value works. Keep them in variables outside of draw, call their Draw in draw and their Handle in handle. Handle reports whether it used the event, so chain them: `return input.Handle(ev) || list.Handle(ev) || true`.
+- You decide which widget has the focus: pass events to that one only, and true as the focus argument of its Draw.
+- Ctrl+C does not end the program by itself. Return false for `ktui.Ctrl | 'c'`.
+- Compare keys with `ev.Key`: 'q', ktui.KeyEnter, ktui.Ctrl | 's', ktui.Shift | ktui.KeyTab. It is zero for other kinds of events, so there is no need to check ev.Kind first.
+- Pasted text comes as one EventPaste, not as keys. The text widgets handle it.
+- All drawing and handling happens on one goroutine. From other goroutines call only `t.Post(data)`, which arrives as an EventUser with ev.Data. Never block in handle: start a goroutine and post the result.
+- Animation and clocks need `ktui.Options{Tick: 100 * time.Millisecond}`, the mouse needs `Mouse: true`.
+- Colours and attributes go in a `ktui.Style{Fg: ktui.Cyan, Attr: ktui.Bold}`, never as escape sequences in strings, which are made harmless. `v.Paint(style)` returns a view on which that style is the default.
+- Measure text with `ktui.Width(s)`, not len(s).
+- Do not write to standard output or log to the terminal while it runs. To run another program use `t.Pause(func() { ... })`.
+- Test without a terminal: `s := ktui.NewScreen(40, 10); draw(s.View()); s.String()`. Call handle with `ktui.Event{Kind: ktui.EventKey, Key: 'x'}`.
+
+A complete program:
+
+```go
+package main
+
+import (
+	"log"
+	"strconv"
+
+	ktui "github.com/BackendStack21/kTerminalUI"
+)
+
+func main() {
+	t, err := ktui.Open(ktui.Options{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	n := 0
+	err = t.Run(func(v ktui.View) {
+		in := v.Center(30, 3).Box(ktui.Rounded, ktui.Style{Fg: ktui.Cyan}, "counter")
+		in.PrintCenter(0, ktui.Style{Attr: ktui.Bold}, strconv.Itoa(n))
+	}, func(ev ktui.Event) bool {
+		switch ev.Key {
+		case ktui.KeyUp:
+			n++
+		case ktui.KeyDown:
+			n--
+		case 'q', ktui.Ctrl | 'c':
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+## Components
+
+- [Input](https://ktui.21no.de/#c-input): A line of text with completion, validation, masking and the editing keys of a shell. Give keys to `Handle` first; it returns false for Enter and Esc, which are yours. Set the text with `Set`, not by assigning `Text`, if `Check` or `Limit` matter. `Mask: '•'` for passwords.
+- [TextArea](https://ktui.21no.de/#c-textarea): An editor with selection, line numbers and word wrap. Emoji, CJK and combining marks count as one character each. Read the result from `Text`. `Handle` leaves Esc and Tab to you, but uses Enter. To copy: `t.Copy(ta.Selected())`.
+- [Viewport](https://ktui.21no.de/#c-viewport): Text of any length: wrapping, styled spans, search marks, and following a log that grows. The text is an argument of `Draw`, not a field. Escape sequences in it are not interpreted: use `Style` for lines and `Spans` for parts of lines. `Follow` is for logs.
+- [List](https://ktui.21no.de/#c-list): Draws only the rows that are visible, so a million of them cost as much as ten. Pass the number of rows and a function that draws row i on the view that it gets, always at y = 0. `Cursor` is the selected row. There is no slice of items to keep in sync.
+- [Picker](https://ktui.21no.de/#c-picker): A list with a title, a fuzzy filter and a count. The only widget that is told about its data: call `Update` before the first `Draw` and after every change of the items. `Index()` is the item under the cursor in your order, not that of the matches, or -1. Do not treat letters as commands while `Typing`.
+- [Table](https://ktui.21no.de/#c-table): A cell is a view, so it can hold anything that can be drawn. Embeds `List`, so `Cursor`, `Sel` and `Handle` are there. Cells are views: draw a `Gauge` or `Spark` in one if you like. `Right` aligns the title only; use `PrintRight` in the cell.
+- [Tree](https://ktui.21no.de/#c-tree): Nodes that open and close. The cursor stays on its node when others come and go. Keep the same `*Node` pointers between frames, since the cursor and `Open` belong to them. Load children lazily by setting `Kids` when a node is opened.
+- [FilePicker](https://ktui.21no.de/#c-filepicker): Walks through directories and picks a file, or a directory. Anything else is dimmed. After `Handle`, look at `Picked` and set it to "" again. `Ext` includes the dot. `Path()` is the entry under the cursor.
+- [Progress](https://ktui.21no.de/#c-progress): Eight steps per column, with a gradient if you like. Set Smooth and it glides to new values. The fraction, from 0 to 1, is an argument of `Draw`. `Smooth` needs `Options.Tick`.
+- [Gauge, Spark](https://ktui.21no.de/#c-gauge): Charts for a corner of the screen. They are methods of a view, as are Box, Text and Scrollbar. Methods of `View`: cut the view to the size that you want first. `Spark` takes all data and shows the most recent of it.
+- [Spinner](https://ktui.21no.de/#c-spinner): Twelve presets, or your own frames. A spinner has no state: it asks what time it is. Not a widget with state: print `ktui.SpinDot.Frame(time.Now())` when you draw. It moves only if `Options.Tick` is set.
+- [Stopwatch, Timer](https://ktui.21no.de/#c-stopwatch): Neither runs in a goroutine or sends messages. They are read when a frame is drawn. They send no events. Set `Options.Tick`, draw `Elapsed()` or `Left()`, and check `Done()` when an `EventTick` arrives.
+- [Pager](https://ktui.21no.de/#c-pager): Pages, for those who prefer them to scrolling. Call `Bounds(n)` before `Draw`: it returns the range of items to show.
+- [Help, Binding](https://ktui.21no.de/#c-help): The same bindings decide what a key does and tell the user about it. Test keys with `Binding.Is(ev)`, so that the help cannot disagree with what the keys do.
+- [View](https://ktui.21no.de/#c-view): Layout is cutting strips off a rectangle. What is drawn on a view cannot leave it. The Cut methods change the view that they are called on and return the strip that was cut. `Box` returns the inside. Coordinates are relative to the view and everything is clipped. Do not keep views between frames.
+
+## Demos
+
+- [hello](https://github.com/BackendStack21/kTerminalUI/blob/HEAD/examples/hello/main.go): the smallest useful program
+- [gallery](https://github.com/BackendStack21/kTerminalUI/blob/HEAD/examples/gallery/main.go): every component in a program with tabs. Look here for how to combine them, move the focus and switch pages. Run it with `go run github.com/BackendStack21/kTerminalUI/examples/gallery@latest`
+- [demo](https://github.com/BackendStack21/kTerminalUI/blob/HEAD/examples/demo/main.go): a process monitor with charts, a table with a filter, mouse, ticks, and an editor started with Pause. Run it with `go run github.com/BackendStack21/kTerminalUI/examples/demo@latest`
+- [previews](https://github.com/BackendStack21/kTerminalUI/blob/HEAD/internal/site/demos.go): the code of the previews on the website, one function per component
+
+## Docs
+
+- [All of the API, and code for each component](https://ktui.21no.de/llms-full.txt): signatures and comments as plain text. Read this before writing code
+- [README](https://github.com/BackendStack21/kTerminalUI/blob/HEAD/README.md): overview, comparison with Bubbles, benchmarks, limits
+- [Website](https://ktui.21no.de/): the same with previews
+
+## Optional
+
+- [Source of the widgets for text](https://github.com/BackendStack21/kTerminalUI/blob/HEAD/edit.go)
+- [Source of the lists](https://github.com/BackendStack21/kTerminalUI/blob/HEAD/list.go)
+- [Source of the event loop](https://github.com/BackendStack21/kTerminalUI/blob/HEAD/term.go)

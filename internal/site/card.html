@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+@font-face { font-family: "Space Grotesk"; src: url(data:font/woff2;base64,{{.Font}}) format("woff2"); font-weight: 300 700; }
+{{.Style}}
+body { width: 1200px; height: 630px; overflow: hidden; position: relative; background: #eef0f4; color: #14161c; }
+.card h1 { position: absolute; left: 64px; top: 128px; font-size: 80px; line-height: 1; letter-spacing: -.045em; max-width: none; }
+.card h1 span { display: block; }
+.card p { position: absolute; left: 66px; margin: 0; font-size: 30px; line-height: 1.35; color: #565c6b; }
+.card .name { left: 64px; top: 52px; font-size: 38px; font-weight: 700; letter-spacing: -.03em; color: #14161c; display: flex; align-items: center; gap: 14px; }
+.card .name i { width: 14px; height: 36px; background: #c8380e; }
+.card .term { position: absolute; left: 690px; top: 64px; width: 860px; max-width: none !important; }
+.card .term svg { border: 0; }
+.card .term figcaption { display: none; }
+.icon { width: 180px; height: 180px; background: #14161c; position: absolute; left: 0; top: 700px; }
+.icon i { position: absolute; left: 66px; top: 40px; width: 30px; height: 100px; background: #ff6a3d; }
+</style>
+<div class="card">
+  <p class="name"><i></i>ktui</p>
+  <h1><span>Terminal UI</span><span>for Go. Zero</span><span>dependencies.</span></h1>
+  <p style="top: 418px">Fifteen components for<br>Linux and macOS.</p>
+  <p style="top: 540px; color: #c8380e; font-weight: 600">ktui.21no.de</p>
+  {{.Preview}}
+</div>
+<div class="icon"><i></i></div>

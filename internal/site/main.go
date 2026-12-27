@@ -1,4 +1,4 @@
-// Site writes the landing page, docs/index.html. The previews are what the library
+// Site writes the landing page and what goes with it to docs. The previews are what the library
 // draws, the documentation is that of its source, and the code next to the previews is
 // the code that makes them, so none of it can be out of date:
 //
@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"go/scanner"
@@ -29,6 +30,7 @@ import (
 const (
 	module = "github.com/BackendStack21/kTerminalUI"
 	source = "https://" + module + "/blob/HEAD/"
+	site   = "https://ktui.21no.de/"
 )
 
 var (
@@ -38,21 +40,32 @@ var (
 	style string
 	//go:embed player.js
 	player string
+	//go:embed card.html
+	card string
+	//go:embed icon.svg
+	icon string
 )
 
 func main() {
 	log.SetFlags(0)
 	out, err := build(".")
-	if err == nil {
-		err = os.WriteFile("docs/index.html", out, 0o644)
-	}
 	if err != nil {
 		log.Fatal(err)
 	}
+	if len(os.Args) == 2 && os.Args[1] == "-card" { // see card.js
+		fmt.Print(out["card.html"])
+		return
+	}
+	delete(out, "card.html")
+	for name, s := range out {
+		if err := os.WriteFile(filepath.Join("docs", name), []byte(s), 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
 }
 
-// build returns the page for the module in dir.
-func build(dir string) ([]byte, error) {
+// build returns the files of the site for the module in dir.
+func build(dir string) (map[string]string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -79,6 +92,7 @@ func build(dir string) ([]byte, error) {
 
 	type section struct{ ID, Title, Intro, Preview, Code, API string }
 	var sections []section
+	var parts []part
 	movies := map[string]*movie{}
 	program, err := example(filepath.Join(dir, "README.md"))
 	if err != nil {
@@ -106,6 +120,9 @@ func build(dir string) ([]byte, error) {
 			movies[d.id] = m
 		}
 		sections = append(sections, s)
+		if len(sections) > 2 {
+			parts = append(parts, part{d.id, d.title, d.intro, code[d.id], d.api})
+		}
 	}
 	type group struct{ Title, API string }
 	rest := []group{
@@ -131,7 +148,32 @@ func build(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var b bytes.Buffer
+	short, long, err := a.llms(program, parts, commas(strconv.Itoa(src.Lines)))
+	if err != nil {
+		return nil, err
+	}
+	about := fmt.Sprintf("A terminal UI (TUI) library for Go with zero dependencies: %d components such as inputs, tables, trees and fuzzy pickers, in %s lines. For Linux and macOS.",
+		len(parts), commas(strconv.Itoa(src.Lines)))
+	ld, err := json.Marshal(map[string]any{
+		"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "ktui", "alternateName": "kTerminalUI", "description": about,
+		"url": site, "image": site + "card.png", "codeRepository": "https://" + module, "license": "https://opensource.org/license/mit",
+		"programmingLanguage": "Go", "runtimePlatform": []string{"Linux", "macOS"}, "keywords": "Go, Golang, TUI, terminal, user interface, zero dependencies",
+		"author": map[string]string{"@type": "Organization", "name": "BackendStack21", "url": "https://github.com/BackendStack21"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	font, err := os.ReadFile(filepath.Join(dir, "docs/fonts/space-grotesk.woff2"))
+	if err != nil {
+		return nil, err
+	}
+	var b, c bytes.Buffer
+	_, rules, _ := strings.Cut(style, "}\n") // without the font
+	err = template.Must(template.New("").Parse(card)).Execute(&c, map[string]any{
+		"Font": base64.StdEncoding.EncodeToString(font), "Style": rules, "Preview": sections[0].Preview})
+	if err != nil {
+		return nil, err
+	}
 	funcs := template.FuncMap{"inc": func(n int) int { return n + 1 }, "num": func(n int) string {
 		if n < 1000 {
 			return strconv.Itoa(n)
@@ -141,9 +183,13 @@ func build(dir string) ([]byte, error) {
 	err = template.Must(template.New("").Funcs(funcs).Parse(page)).Execute(&b, map[string]any{
 		"Style": style, "Player": player, "Movies": strings.ReplaceAll(string(data), "</", `<\/`),
 		"Monitor": sections[0], "Counter": sections[1], "Sections": sections[2:], "Rest": rest, "Source": src, "Bench": bench,
-		"Link": source,
+		"Link": source, "Site": site, "Title": "ktui: zero-dependency terminal UI (TUI) library for Go", "About": about, "LD": string(ld),
 	})
-	return b.Bytes(), err
+	return map[string]string{
+		"index.html": b.String(), "llms.txt": short, "llms-full.txt": long, "icon.svg": icon, "card.html": c.String(),
+		"robots.txt":  "User-agent: *\nAllow: /\n\nSitemap: " + site + "sitemap.xml\n",
+		"sitemap.xml": `<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>` + site + "</loc></url></urlset>\n",
+	}, err
 }
 
 // movie is a recorded session.
