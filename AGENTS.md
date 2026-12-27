@@ -11,7 +11,7 @@ useful it is otherwise.
 1. **No dependencies.** `go.mod` has no `require`, there is no cgo and no `go.sum`. That
    goes for tests, too. `bench/` is a module of its own, because it needs the libraries
    that it compares with. CI checks this.
-2. **Small enough to read.** Some 4,700 lines without tests. Before adding code, look for
+2. **Small enough to read.** Some 5,800 lines without tests. Before adding code, look for
    what can be removed or done by the caller. An option has to earn its place.
 3. **Any string is safe to print.** Text is untrusted: no control character, no mark that
    changes its direction, and no width that the terminal sees differently may damage the
@@ -33,7 +33,7 @@ useful it is otherwise.
 | `view.go` | layout and drawing on a clipped rectangle |
 | `screen.go` | cells, the two buffers, the table of clusters |
 | `render.go` | the difference between two frames as escape sequences |
-| `edit.go`, `list.go`, `widgets.go` | the components |
+| `edit.go`, `markdown.go`, `list.go`, `widgets.go` | the components |
 | `examples/` | `hello`, `demo`, and `gallery`, which has to show every component |
 | `internal/site/` | the generator of everything in `docs/` |
 | `bench/` | comparison with other libraries, and tests against tmux |
@@ -60,6 +60,7 @@ go test -run '^$' -fuzz '^FuzzScreen$' -fuzztime 60s -fuzzminimizetime 100x .
 |---|---|
 | `render.go`, `screen.go` | `FuzzScreen`, and run the tests in `bench` ten times |
 | `text.go`, `view.go` | `FuzzPrint`, `FuzzWrap`, `FuzzTextContract`, `FuzzViewContract` |
+| `markdown.go` | `FuzzMarkdownContract`, and `N=50000 go test -run Markdown` in `bench` |
 | `input.go` | `FuzzDecoder`, `FuzzKeyContract` |
 | `term.go` | `FuzzTermContract` |
 | a component | `FuzzWidgets`, `FuzzWidgetContract`, and its `FuzzModel...` |
@@ -122,7 +123,7 @@ Then add it to all of these. Tests fail for some of them if you forget:
 - [ ] the list of widgets in `README.md`
 - [ ] a demo in `internal/site/demos.go`, which is its preview and its example code
 - [ ] a hint in `internal/site/llms.go`: what one would get wrong after reading only the signatures
-- [ ] "fifteen" in `page.html`, `card.html` and wherever else `grep -rn -i fifteen` finds it
+- [ ] "sixteen" in `page.html`, `card.html` and wherever else `grep -rn -i sixteen` finds it
 
 Exported names are a promise. Do not rename or remove any without saying so in the commit.
 

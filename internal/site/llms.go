@@ -13,6 +13,7 @@ var hints = map[string]string{
 	"input":      "Give keys to `Handle` first; it returns false for Enter and Esc, which are yours. Set the text with `Set`, not by assigning `Text`, if `Check` or `Limit` matter. `Mask: '•'` for passwords.",
 	"textarea":   "Read the result from `Text`. `Handle` leaves Esc and Tab to you, but uses Enter. To copy: `t.Copy(ta.Selected())`.",
 	"viewport":   "The text is an argument of `Draw`, not a field. Escape sequences in it are not interpreted: use `Style` for lines and `Spans` for parts of lines. `Follow` is for logs.",
+	"markdown":   "Embeds `Viewport`, so scrolling, `Follow`, `Highlight` and `Handle` are there. `Draw` takes the source, which may grow with every frame, such as the answer of a language model: set `Follow`. Positions for `Highlight` are those in `Shown()`, not in the source. Code is not coloured by language.",
 	"list":       "Pass the number of rows and a function that draws row i on the view that it gets, always at y = 0. `Cursor` is the selected row. There is no slice of items to keep in sync.",
 	"picker":     "The only widget that is told about its data: call `Update` before the first `Draw` and after every change of the items. `Index()` is the item under the cursor in your order, not that of the matches, or -1. Do not treat letters as commands while `Typing`.",
 	"table":      "Embeds `List`, so `Cursor`, `Sel` and `Handle` are there. Cells are views: draw a `Gauge` or `Spark` in one if you like. `Right` aligns the title only; use `PrintRight` in the cell.",

@@ -39,7 +39,7 @@ func main() {
 		os.Exit(1)
 	}
 	term.Cursor = ktui.CursorBlinkingBar
-	tabs := []tab{inputs(), editor(term), viewport(), picker(), table(), tree(), files(), progress(), clocks(), pages()}
+	tabs := []tab{inputs(), editor(term), viewport(), markdown(), picker(), table(), tree(), files(), progress(), clocks(), pages()}
 	current, help := 0, ktui.Help{}
 
 	err = term.Run(func(v ktui.View) {
@@ -163,6 +163,37 @@ func viewport() tab {
 		}
 		return true
 	}, []ktui.Binding{wrap, match}}
+}
+
+const readme = `# Markdown
+
+A *viewport* that knows **Markdown**, such as [this](https://commonmark.org), and
+` + "`code`" + `. Lines are wrapped to the width of the terminal.
+
+1. Lists
+   - in lists
+2. ~~More~~
+
+> Quotes, which can be long enough to go on in the next line, where the bar does, too.
+
+| Column | Number |
+|:-------|-------:|
+| one    |      1 |
+| two    |     22 |
+
+` + "```go\nfunc main() { fmt.Println(\"scroll to the right if this does not fit into the terminal\") }\n```" + `
+
+---
+
+What it does not know, it shows: <b>HTML</b>.
+`
+
+func markdown() tab {
+	md := ktui.Markdown{Heading: ktui.Style{Fg: ktui.Cyan, Attr: ktui.Bold}}
+	return tab{"markdown", func(v ktui.View) {
+		v.CutRight(1).Scrollbar(md.Top, v.H, md.Lines())
+		md.Draw(v, readme)
+	}, func(ev ktui.Event) bool { return md.Handle(ktui.Vi(ev)) }, nil}
 }
 
 func picker() tab {

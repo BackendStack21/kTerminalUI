@@ -7,6 +7,7 @@ require (
 	github.com/BackendStack21/kTerminalUI v0.0.0
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/gdamore/tcell/v3 v3.6.0
+	github.com/yuin/goldmark v1.8.8
 )
 
 require (

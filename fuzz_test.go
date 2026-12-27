@@ -212,12 +212,13 @@ func FuzzWidgets(f *testing.F) {
 			in    Input
 			ta    TextArea
 			vp    Viewport
+			md    Markdown
 			roots []*Node
 			all   []*Node
 			items []string
 			text  string
 		)
-		inputs := []func(Event) bool{l.Handle, tb.Handle, tr.Handle, pk.Handle, pg.Handle, in.Handle, ta.Handle, vp.Handle}
+		inputs := []func(Event) bool{l.Handle, tb.Handle, tr.Handle, pk.Handle, pg.Handle, in.Handle, ta.Handle, vp.Handle, md.Handle}
 		for steps := 0; len(tp.b) > 0 && steps < 100; steps++ {
 			switch tp.byte() % 24 {
 			case 0:
@@ -236,14 +237,17 @@ func FuzzWidgets(f *testing.F) {
 				ta.Select(tp.num(), tp.num())
 			case 7:
 				vp = Viewport{Top: tp.num(), Left: tp.num(), Wrap: tp.byte()&1 == 0, Numbers: tp.byte()&1 == 0, Follow: tp.byte()&1 == 0}
+				md = Markdown{Viewport: vp, Code: Style{Attr: Attr(tp.num())}}
 			case 8:
 				text += tp.str() + "\n"
 			case 9:
 				if q := tp.str(); q != "" && utf8.ValidString(q) {
 					vp.Highlight(regexp.MustCompile(regexp.QuoteMeta(q)).FindAllStringIndex(text, -1))
+					md.Highlight(vp.marks)
 				}
 			case 10:
 				vp.Next(tp.num())
+				md.Next(tp.num())
 			case 11:
 				items = append(items, tp.str())
 				pk.Update(len(items), func(i int) string { return items[i] })
@@ -317,6 +321,10 @@ func FuzzWidgets(f *testing.F) {
 			vp.Draw(v, text)
 			if vp.Top < 0 || vp.Top >= len(vp.lines.at) {
 				t.Fatalf("scrolled to %d of %d", vp.Top, len(vp.lines.at))
+			}
+			md.Draw(v, text)
+			if md.Top < 0 || md.Top >= len(md.lines.at) {
+				t.Fatalf("scrolled to %d of %d", md.Top, len(md.lines.at))
 			}
 			s.curY = -1
 			ta.Draw(v, true)

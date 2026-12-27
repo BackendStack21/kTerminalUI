@@ -95,6 +95,8 @@ visible ones are drawn. There is one for every component of
 | tree | `Tree` | |
 | viewport | `Viewport` | wrapping, line numbers, styled spans, search marks |
 
+`Markdown` does what [Glamour](https://github.com/charmbracelet/glamour) is for, and scrolls:
+headings, lists, quotes, code, tables, links and emphasis, none of it trusted.
 `Box`, `Text`, `Spark` and `Scrollbar` are methods of a view.
 
 **Goroutines** report back with `t.Post(data)`, which arrives as an `EventUser`.

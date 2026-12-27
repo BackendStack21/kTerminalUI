@@ -73,6 +73,8 @@ func emoji(r rune) bool {
 	return pictographic(r) || r >= '0' && r <= '9' || strings.ContainsRune("#*©®‼⁉™ℹ〰〽㊗㊙", r)
 }
 
+func tone(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff } // of skin
+
 func regional(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
 
 const tabWidth = 4 // without tab stops, so that a tab is as wide anywhere
@@ -104,10 +106,10 @@ func next(s string) (r rune, n, w int) {
 		return utf8.RuneError, n, 1
 	}
 	w = RuneWidth(r)
-	if tone := r >= 0x1f3fb && r <= 0x1f3ff; r >= 0x1f1e6 && (tone || regional(r)) {
+	if r >= 0x1f1e6 && (tone(r) || regional(r)) {
 		// Without the other half, terminals join half of a flag or a skin tone to
 		// what is next to it, which may belong to something else.
-		if c, _ := utf8.DecodeRuneInString(s[n:]); tone || !regional(c) {
+		if c, _ := utf8.DecodeRuneInString(s[n:]); tone(r) || !regional(c) {
 			return utf8.RuneError, n, 1
 		}
 	}
@@ -129,11 +131,11 @@ func next(s string) (r rune, n, w int) {
 				most = maxMarks
 			}
 			if c == 0x200d && pictographic(base) {
-				if p, k := utf8.DecodeRuneInString(s[end+m:]); pictographic(p) && !regional(p) {
-					c, m = p, m+k
+				if p, k := utf8.DecodeRuneInString(s[end+m:]); pictographic(p) && !regional(p) && !tone(p) {
+					c, m, w = p, m+k, max(w, RuneWidth(p))
 				}
 			}
-		case c >= 0x1f3fb && c <= 0x1f3ff && pictographic(last) && !(last >= 0x1f3fb && last <= 0x1f3ff): // skin tone
+		case tone(c) && pictographic(last) && !tone(last): // skin tone
 			w = 2
 		case end == n && regional(base) && regional(c): // flag
 			w = 2

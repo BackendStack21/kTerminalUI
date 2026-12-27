@@ -85,7 +85,7 @@ var (
 
 func demos(dir string) []demo {
 	return []demo{
-		monitor(), counter(), input(), textArea(), viewport(), list(), picker(), table(), tree(), files(dir),
+		monitor(), counter(), input(), textArea(), viewport(), markdown(), list(), picker(), table(), tree(), files(dir),
 		progress(), gauges(), spinners(), clocks(), pager(), help(), layout(),
 	}
 }
@@ -319,6 +319,26 @@ func viewport() demo {
 		api:   []string{"Viewport", "Span"},
 		script: script(animate(len(more), calm, func(i int) { text += "\n" + more[i] }),
 			press(slow, '/'), press(calm, 'n', 'n', 'n'), press(slow, ktui.KeyEnd)), poster: 7}
+}
+
+func markdown() demo {
+	answer := "## Two gophers\n\nThey *talk* over a **channel**, see\n[the tour](https://go.dev/tour):\n\n```go\nc := make(chan string)\ngo func() { c <- \"hi\" }()\n```\n\n1. One sends\n2. The other waits\n   - no locks\n\n| gopher | says |\n|--------|-----:|\n| Ada    | `hi` |\n| Rob    |      |\n\n> Share memory by communicating.\n"
+	text := ""
+	// show markdown
+	doc := ktui.Markdown{Viewport: ktui.Viewport{Follow: true}}
+
+	draw := func(v ktui.View) {
+		v.CutRight(1).Scrollbar(doc.Top, v.H, doc.Lines())
+		doc.Draw(v, text) // text grows as the answer arrives
+	}
+	handle := doc.Handle
+	// end
+	n := 3
+	return demo{id: "markdown", title: "Markdown", w: 44, h: 10, draw: draw, handle: handle,
+		intro: "Shows Markdown while it is still being written. The text may come from anywhere: it cannot do more than look bad.",
+		api:   []string{"Markdown"},
+		script: script(animate((len(answer)+n-1)/n, 60*time.Millisecond, func(i int) { text = answer[:min((i+1)*n, len(answer))] }),
+			press(slow, ktui.KeyHome), press(calm, times(4, ktui.KeyDown)...)), poster: 60}
 }
 
 func list() demo {

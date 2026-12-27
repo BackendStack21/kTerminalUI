@@ -672,8 +672,11 @@ type Span struct {
 // Draw shows text. Only what comes after the first difference from the last text
 // takes time to process, so it is fine to add to a large one all the time, but not
 // to also cut it off at the beginning.
-func (p *Viewport) Draw(v View, text string) {
-	follow := p.Follow && !p.seek && (p.lines.at == nil || p.AtEnd())
+func (p *Viewport) Draw(v View, text string) { p.draw(v, text, p.Spans, p.follow()) }
+
+func (p *Viewport) follow() bool { return p.Follow && !p.seek && (p.lines.at == nil || p.AtEnd()) }
+
+func (p *Viewport) draw(v View, text string, all func(line int) []Span, follow bool) {
 	gutter := View{}
 	if p.Numbers {
 		if p.lines.n == 0 || p.lines.text != text {
@@ -712,14 +715,14 @@ func (p *Viewport) Draw(v View, text string) {
 
 	begin := 0 // of the line of text that a row belongs to
 	var spans []Span
-	if p.Spans != nil {
+	if all != nil {
 		k := p.Top
 		for k > 0 && !p.lines.at[k].first {
 			k--
 		}
 		begin = p.lines.at[k].start
 		if p.Top < len(p.lines.at) && v.H > 0 {
-			spans = p.Spans(p.lines.at[k].num)
+			spans = all(p.lines.at[k].num)
 		}
 	}
 	first := 0 // mark that may be visible
@@ -742,11 +745,11 @@ func (p *Viewport) Draw(v View, text string) {
 		row.Print(-p.Left, 0, Style{}, text[l.start:l.end])
 		if l.first {
 			begin = l.start
-			if p.Spans != nil && y > 0 {
-				spans = p.Spans(l.num)
+			if all != nil && y > 0 {
+				spans = all(l.num)
 			}
 		}
-		if p.Spans != nil {
+		if all != nil {
 			for len(spans) > 0 && spans[0].To <= l.start-begin {
 				spans = spans[1:]
 			}

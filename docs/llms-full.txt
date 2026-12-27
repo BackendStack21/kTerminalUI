@@ -1,6 +1,6 @@
 # ktui
 
-> A terminal UI (TUI) library for Go with zero dependencies: 15 components for full-screen programs on Linux and macOS, in 4,875 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
+> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 5,870 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
 
 Install: `go get github.com/BackendStack21/kTerminalUI`
 
@@ -310,6 +310,48 @@ type Span struct {
     Style    Style
 }
 ```
+
+## Markdown
+
+Shows Markdown while it is still being written. The text may come from anywhere: it cannot do more than look bad.
+
+Embeds `Viewport`, so scrolling, `Follow`, `Highlight` and `Handle` are there. `Draw` takes the source, which may grow with every frame, such as the answer of a language model: set `Follow`. Positions for `Highlight` are those in `Shown()`, not in the source. Code is not coloured by language.
+
+```go
+doc := ktui.Markdown{Viewport: ktui.Viewport{Follow: true}}
+
+draw := func(v ktui.View) {
+	v.CutRight(1).Scrollbar(doc.Top, v.H, doc.Lines())
+	doc.Draw(v, text) // text grows as the answer arrives
+}
+handle := doc.Handle
+```
+
+### type Markdown
+
+Markdown shows a text that is written in Markdown. It scrolls, follows a text that grows and marks parts of it like the Viewport it is made of, whose Wrap, Numbers, Style and Spans it sets itself. Lines of code and tables that are too wide for the view can be scrolled to the right.
+
+It knows headings, lists, quotes, code, rules, tables, links, emphasis and strikethrough. Blank lines separate blocks only where the source has some. What it does not know, such as HTML and references to links, is shown as it was written. The address of a link is shown after its text, unless they are the same or it leads to a heading. Left out are the titles of links, the languages of blocks of code, and the addresses of images that have a description.
+
+```go
+type Markdown struct {
+    Viewport
+
+    // Zero values mean bold for headings, underlined for links, yellow for code,
+    // and dim for Line: rules, the bar beside a quote, the lines of a table, and
+    // the addresses of links.
+    Heading, Link, Code, Line Style
+    // contains filtered or unexported fields
+}
+```
+
+`func (m *Markdown) Draw(v View, source string)`
+
+Draw shows source. If that or the width has changed since the last time, it takes time in proportion to the length of the text.
+
+`func (m *Markdown) Shown() string`
+
+Shown returns the text as it is displayed, which is what Highlight refers to. It changes with the width of the view.
 
 ## List
 

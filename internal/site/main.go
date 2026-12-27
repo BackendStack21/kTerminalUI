@@ -331,7 +331,7 @@ type lineKind struct{ indent, width, kind int } // kind is 0 for code, 1 for a c
 
 var abouts = map[string]string{
 	"doc.go": "Package comment", "edit.go": "Input, TextArea, Viewport", "input.go": "Bytes from the terminal to events",
-	"list.go": "List, Picker, Table, Tree, FilePicker", "render.go": "Differences between frames to bytes",
+	"markdown.go": "Markdown", "list.go": "List, Picker, Table, Tree, FilePicker", "render.go": "Differences between frames to bytes",
 	"screen.go": "Cells and styles", "term.go": "Terminal modes, signals, the event loop", "term_darwin.go": "macOS constants",
 	"term_linux.go": "Linux constants", "text.go": "Widths, wrapping, clusters", "view.go": "Clipping, layout, printing",
 	"widgets.go": "Progress, Spinner, clocks, Pager, Help",

@@ -233,7 +233,12 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 		default:
 			g := s.clusters[c.r-clusterLo]
 			extra = max(apart(g)-n, 1)
-			if r, first := utf8.DecodeRuneInString(g); x+n == len(b) && !pictographic(r) {
+			r, first := utf8.DecodeRuneInString(g)
+			if x+n < s.drawn && n == 2 && RuneWidth(r) == 1 {
+				// What makes it wide would damage the flag after it in tmux 3.4.
+				g = g[:first]
+			}
+			if x+n == len(b) && !pictographic(r) {
 				// Without auto-wrap the cursor stays on the last column, and
 				// some terminals (tmux) then add combining characters to the
 				// cell before it. But if the terminal finds the cluster too
@@ -263,10 +268,10 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 	return out
 }
 
-// flags draws the flags around column x, and returns where to go on. tmux 3.4 joins flags to any character before them that is not
-// ASCII. So draw them from right to left with a blank before each, and then have the
-// character before them drawn again. Should a terminal take twice the space for flags,
-// they cover each other, but nothing else.
+// flags draws the flags around column x, and returns where to go on. tmux 3.4 joins
+// flags to any character before them that is not ASCII. So draw them from right to left
+// with a blank before each, and then have the character before them drawn again. Should a
+// terminal take twice the space for flags, they cover each other, but nothing else.
 func (s *Screen) flags(out []byte, x, y int, b, f []cell) (_ []byte, next int) {
 	lo, hi := x, x+2
 	for lo > 1 && s.flag(b[lo-2].r) {
@@ -354,7 +359,7 @@ func apart(g string) (w int) {
 	last := 0
 	for _, r := range g {
 		n := RuneWidth(r)
-		if regional(r) || r == 0xfe0f && last == 1 || n == 0 && !known(r) || n == 1 && pictographic(r) {
+		if regional(r) || r == 0xfe0f && last == 1 || n == 0 && !known(r) || n == 1 && !settled(r) {
 			w++ // some take two columns for these
 		}
 		w, last = w+n, n

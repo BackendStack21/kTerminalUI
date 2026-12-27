@@ -395,7 +395,7 @@ func TestIndexedColours(t *testing.T) {
 }
 
 func TestApart(t *testing.T) {
-	for g, want := range map[string]int{"❤️‍🔥": 5, "🏳️‍🌈": 5, "👩‍❤️‍👩": 7, "👩‍💻": 4, "🇩🇪": 4, "❤️": 3, "☝🏽": 4} {
+	for g, want := range map[string]int{"㉈\U0001171e": 3, "❤️‍🔥": 5, "🏳️‍🌈": 5, "👩‍❤️‍👩": 7, "👩‍💻": 4, "🇩🇪": 4, "❤️": 3, "☝🏽": 4} {
 		if got := apart(g); got != want {
 			t.Errorf("%s: %d, not %d", g, got, want)
 		}
@@ -547,6 +547,7 @@ func TestNeighbours(t *testing.T) {
 	for _, tt := range []struct{ text, want, no string }{
 		{"é\u200d│", "é", "\u200d"},                                                // tmux would add the line to the first cell
 		{"│🇩🇪", "\x1b[2H   \x1b[2;2H🇩🇪\x1b[2H│", "│🇩"},                             // or the flag to the line
+		{"☝🏽🇩🇪", "🇩🇪\x1b[2H\x1b[2X☝\x1b[2;5H", "🇩🇪\x1b[2H\x1b[2X☝🏽"},               // which must not become wide later
 		{"🇩│", "\ufffd", "🇩"},                                                      // or half a flag to anything
 		{"🏽👍", "\ufffd", "🏽"},                                                      // likewise
 		{"a\u3164\uffa0b", "ab", "\u3164"},                                         // these take no space on some terminals
