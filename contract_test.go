@@ -708,13 +708,12 @@ func FuzzKeyContract(f *testing.F) {
 			default:
 				t.Fatalf("%+v", ev)
 			}
-			if letter := unicode.ToLower(rune(c)); letter >= 'a' && letter <= 'z' {
-				if k&Ctrl != 0 && rune(c) != letter {
-					t.Fatalf("%v: with Ctrl letters are lower case", k)
-				}
-				if k&Ctrl == 0 && k&Shift != 0 {
-					t.Fatalf("%v: the letter already tells", k)
-				}
+			letter := unicode.ToLower(rune(c))
+			if k&Ctrl != 0 && c < KeyEsc && rune(c) != letter {
+				t.Fatalf("%v: with Ctrl letters are lower case", k)
+			}
+			if letter >= 'a' && letter <= 'z' && k&Ctrl == 0 && k&Shift != 0 {
+				t.Fatalf("%v: the letter already tells", k)
 			}
 			if s := k.String(); s == "" || strings.Contains(s, "unknown") {
 				t.Fatalf("key %#x is called %q", uint32(k), s)

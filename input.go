@@ -3,6 +3,7 @@ package ktui
 import (
 	"bytes"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -456,8 +457,8 @@ func csi(p [4]int, alt [3]int, private, final byte) Event {
 		return Event{}
 	}
 	switch c := k &^ mods; { // there is more than one way to say it
-	case k&Ctrl != 0 && c >= 'A' && c <= 'Z':
-		k += 'a' - 'A'
+	case k&Ctrl != 0 && c < KeyEsc:
+		k = k&mods | Key(unicode.ToLower(rune(c)))
 	case k&(Shift|Ctrl) == Shift && c >= 'a' && c <= 'z':
 		k = k&^Shift - 'a' + 'A'
 	case k&(Shift|Ctrl) == Shift && c < KeyEsc:

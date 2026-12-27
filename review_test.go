@@ -510,6 +510,24 @@ func TestPrintFitStopsAtTheEdge(t *testing.T) {
 	}
 }
 
+func TestCtrlLettersAreLowerCase(t *testing.T) {
+	for in, want := range map[string]Key{
+		"\x1b[67;5u":      Ctrl | 'c',
+		"\x1b[214;5u":     Ctrl | 'ö',
+		"\x1b[27;6;1046~": Ctrl | Shift | 'ж',
+		"\x1b[304;6u":     Ctrl | Shift | 'i',
+		"\x1b[214;3u":     Alt | 'Ö',
+		"\x1b[27;5;57~":   Ctrl | '9',
+		"\x1b[1;5A":       Ctrl | KeyUp,
+	} {
+		d := decoder{}
+		d.feed([]byte(in))
+		if ev, _ := d.next(true); ev.Key != want {
+			t.Errorf("%q is %v, not %v", in, ev.Key, want)
+		}
+	}
+}
+
 func TestHangupDuringPause(t *testing.T) {
 	p := newPTY(t)
 	term := p.open(Options{})
