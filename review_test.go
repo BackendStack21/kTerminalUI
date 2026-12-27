@@ -540,14 +540,18 @@ func TestFilePickerNames(t *testing.T) {
 
 // A text must not affect what is drawn next to it.
 func TestNeighbours(t *testing.T) {
+	newMark := "\u1ad0"
+	if RuneWidth(0x1ad0) == 1 {
+		newMark = "\U0001171e" // the other is not a mark for this version of Go
+	}
 	for _, tt := range []struct{ text, want, no string }{
 		{"é\u200d│", "é", "\u200d"},                                                // tmux would add the line to the first cell
 		{"│🇩🇪", "\x1b[2H   \x1b[2;2H🇩🇪\x1b[2H│", "│🇩"},                             // or the flag to the line
 		{"🇩│", "\ufffd", "🇩"},                                                      // or half a flag to anything
 		{"🏽👍", "\ufffd", "🏽"},                                                      // likewise
-		{"\u3164a", "\u3164\x1b[2;3Ha", "\u3164a"},                                 // it leaves out this one
+		{"a\u3164\uffa0b", "ab", "\u3164"},                                         // these take no space on some terminals
 		{"         ㉈\u0301", "\x1b[X㉈", "\u0301"},                                  // may be too wide for the last column
-		{"         x\u1ad0", "\x1b[Xx", "\u1ad0"},                                  // so may this
+		{"         x" + newMark, "\x1b[Xx", newMark},                               // so may this
 		{"         x\u0301", "\x1b[?7hx\u0301\x1b[?7l", "\x1b[?7hx\u0301\x1b[?7h"}, // but not this
 	} {
 		s := NewScreen(10, 3)

@@ -33,9 +33,9 @@ func RuneWidth(r rune) int {
 		return 1
 	case r >= 0x4e00 && r < 0xa000, r >= 0xac00 && r < 0xd7a4:
 		return 2
-	case joins(r), r == 0x2028, r == 0x2029, r == 0x2065, r >= 0xe0000 && r <= 0xe0fff,
-		// Format characters, such as those that change the direction of text,
-		// except for the few that are visible.
+	case joins(r), r == 0x2028, r == 0x2029, r == 0x2065, r == 0x3164, r == 0xffa0, r >= 0xe0000 && r <= 0xe0fff,
+		// Two fillers, and format characters, such as those that change the direction
+		// of text, except for the few that are visible.
 		unicode.Is(unicode.Cf, r) && !unicode.Is(unicode.Prepended_Concatenation_Mark, r):
 		return 0
 	}
@@ -111,7 +111,7 @@ func next(s string) (r rune, n, w int) {
 			return utf8.RuneError, n, 1
 		}
 	}
-	if n == len(s) || s[n] < utf8.RuneSelf || w == 0 || r == utf8.RuneError || r == 0x3164 { // tmux leaves out this filler, but not its marks
+	if n == len(s) || s[n] < utf8.RuneSelf || w == 0 || r == utf8.RuneError {
 		return r, n, w
 	}
 	base, end, last := r, n, r

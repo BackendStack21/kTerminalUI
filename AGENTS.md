@@ -91,7 +91,8 @@ Never weaken, skip or delete a test in order to get to green.
   to whatever is before them, even after the cursor was moved, and tmux 3.4 has room for some
   23 bytes per cell. So text must not end in a joiner, and halves of things become U+FFFD.
   `TestHostileText` in `bench` is what finds such things: run it dozens of times, with tmux 3.4
-  as well as the latest. It prints a seed, which `SEED=... go test -run HostileText` repeats.
+  as well as the latest, and with the C library of the latest Ubuntu, from which tmux takes
+  the widths. It prints a seed, which `SEED=... go test -run HostileText` repeats.
 - **Cluster ids are only valid until the table is compacted.** Whatever keeps cells
   must be cleared or renumbered.
 - **Esc is ambiguous.** It may be a key, Alt, or the beginning of a sequence that arrives in
