@@ -434,6 +434,79 @@ func TestFlagAfterEmojiComesBack(t *testing.T) {
 	}
 }
 
+// In tmux 3.4 a cell has room for 21 bytes, and the next mark takes another cell.
+func TestMarksFitInCell(t *testing.T) {
+	for _, base := range []string{"a", "é", "☝", "漢", "👍"} {
+		for _, mark := range []string{"\u0301", "\u0733", "\u20dd", "\U0001e130"} {
+			s := NewScreen(5, 1)
+			s.View().Print(0, 0, Style{}, base+strings.Repeat(mark, 30))
+			if got := strings.TrimRight(s.String(), " \n"); len(got) > 21 || len(got) < 21-len(mark) {
+				t.Errorf("%d bytes in %+q", len(got), got)
+			}
+		}
+	}
+}
+
+func TestColumnIsForgotten(t *testing.T) {
+	ta := TextArea{Text: "0123456789\n0123456789", Pos: 21}
+	s := NewScreen(20, 5)
+	ta.Draw(s.View(), true)
+	ta.Handle(key(KeyUp)) // column 10
+	ta.Text, ta.Pos = "abcdefghijklmnop\nabcdefghijklmnop", 0
+	ta.Draw(s.View(), true)
+	ta.Handle(key(KeyDown))
+	if _, c := ta.Cursor(); c != 0 {
+		t.Errorf("Down went from column 0 to %d", c)
+	}
+	ta.Select(0, 2)
+	ta.Handle(key(KeyDown))
+	if _, c := ta.Cursor(); c != 2 {
+		t.Errorf("after Select: from column 2 to %d", c)
+	}
+	ta.Handle(key(KeyUp))
+	ta.Pos = 5
+	ta.Handle(key(KeyDown))
+	if _, c := ta.Cursor(); c != 5 {
+		t.Errorf("after setting Pos: from column 5 to %d", c)
+	}
+}
+
+func TestSuggestionAfterNewText(t *testing.T) {
+	in := Input{Text: "al", Pos: 2, Suggest: []string{"alpha", "alto", "beta", "bison"}}
+	in.Handle(key(KeyDown))
+	if s := in.Suggestion(); s != "alto" {
+		t.Errorf("%q", s)
+	}
+	in.Text, in.Pos = "b", 1
+	if s := in.Suggestion(); s != "beta" {
+		t.Errorf("%q", s)
+	}
+	in.Handle(key(KeyDown))
+	if s := in.Suggestion(); s != "bison" {
+		t.Errorf("%q", s)
+	}
+}
+
+func TestReleaseWithModifier(t *testing.T) {
+	s := NewScreen(20, 2)
+	v := s.View()
+	var l List
+	ta := TextArea{Text: "0123456789"}
+	l.Draw(v.CutLeft(10), 2, func(View, int) {})
+	ta.Draw(v, true)
+	send := func(k Key, x int) {
+		ev := Event{Kind: EventMouse, Key: k, X: x}
+		_ = l.Handle(ev) || ta.Handle(ev)
+	}
+	send(MouseLeft, 11)
+	send(Ctrl|MouseRelease, 11)
+	send(MouseLeft, 2) // begins in the list
+	send(MouseDrag, 15)
+	if got := ta.Selected(); got != "" {
+		t.Errorf("selected %q", got)
+	}
+}
+
 func TestPasteBufferIsReleased(t *testing.T) {
 	d := &decoder{}
 	d.feed([]byte("\x1b[200~" + strings.Repeat("x", 1<<20) + pasteEnd + "\x1b[A"))

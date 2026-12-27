@@ -110,7 +110,7 @@ func TestHostileText(t *testing.T) {
 			}
 		}
 	}
-	nasty := []string{"🇩🇪", "🇩", "🏽", "\u3164", "\u200d", "👩\u200d", "ᄀ", "ᅡ", "\ufe0f", "\u0301", "㉈", "\U0001171e", "👍", "~", "漢", "☝", "\u00ad", "\u200c", "\u115f", "\uffa0"}
+	nasty := []string{"🇩🇪", "🇩", "🏽", "\u3164", "\u200d", "👩\u200d", "ᄀ", "ᅡ", "\ufe0f", "\u0301", "㉈", "\U0001171e", "☝" + strings.Repeat("\u0733", 12), "é" + strings.Repeat("\u0301", 12) + "\u200d👍", "👨\u200d👩\u200d👧\u200d👦", "👍", "~", "漢", "☝", "\u00ad", "\u200c", "\u115f", "\uffa0"}
 	hostile := func() (s string) {
 		for n := 1 + r.Intn(4); n > 0; n-- {
 			if c := char(); r.Intn(2) == 0 {

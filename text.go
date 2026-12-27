@@ -80,10 +80,11 @@ func regional(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
 const tabWidth = 4 // without tab stops, so that a tab is as wide anywhere
 
 // Limits in bytes, to keep combining-mark abuse out of the terminal. In tmux 3.4 the first
-// mark that does not fit in a cell replaces the character in the next one.
+// mark that does not fit in a cell of 21 bytes takes another one. Joined emoji may do that,
+// since the renderer allows for it.
 const (
 	maxCluster = 64
-	maxMarks   = 23
+	maxMarks   = 21
 )
 
 // next splits the first user-perceived character off s, which must not be

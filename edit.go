@@ -283,8 +283,10 @@ type Input struct {
 	Check func(text string) error
 	Err   error
 
-	choice int // among the matching suggestions
-	off    int // columns scrolled out on the left
+	choice int    // among the suggestions that match
+	typed  string // which are those for this
+	dots   string // of Mask, for not making them in each frame
+	off    int    // columns scrolled out on the left
 	view   View
 }
 
@@ -321,7 +323,12 @@ func (in *Input) masked(s string) string {
 		_, k, _ := next(s[i:])
 		i += k
 	}
-	return strings.Repeat(string(in.Mask), n)
+	dot, size := utf8.DecodeRuneInString(in.dots)
+	if len(in.dots) < n*size || dot != in.Mask {
+		in.dots = strings.Repeat(string(in.Mask), n)
+		_, size = utf8.DecodeRuneInString(in.dots)
+	}
+	return in.dots[:n*size]
 }
 
 var oneLine = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
@@ -342,6 +349,9 @@ func (in *Input) suggestion(d int) string {
 	}
 	if n == 0 {
 		return ""
+	}
+	if in.typed != in.Text {
+		in.typed, in.choice = in.Text, 0
 	}
 	in.choice = ((in.choice+d)%n + n) % n
 	i := in.choice
@@ -431,11 +441,8 @@ func (in *Input) Handle(ev Event) bool {
 func (in *Input) change(text string, pos int) {
 	changed := text != in.Text
 	in.Text, in.Pos = text, pos
-	if changed {
-		in.choice = 0
-		if in.Check != nil {
-			in.Err = in.Check(text)
-		}
+	if changed && in.Check != nil {
+		in.Err = in.Check(text)
 	}
 }
 
@@ -451,7 +458,7 @@ type TextArea struct {
 
 	anchor int // the other end of the selection plus 1, 0 if there is none
 	drag   bool
-	text   string // Text and Pos as of when anchor was set
+	text   string // Text and Pos as of when anchor and column were set
 	pos    int
 	column int // where Up and Down try to stay plus 1, 0 if not moving
 	top    int
@@ -502,8 +509,8 @@ func (t *TextArea) layout() {
 
 // clamp accounts for the program having changed Text or Pos.
 func (t *TextArea) clamp() {
-	if t.anchor > 0 && (t.Text != t.text || t.Pos != t.pos) {
-		t.anchor = 0
+	if (t.anchor > 0 || t.column > 0) && (t.Text != t.text || t.Pos != t.pos) {
+		t.anchor, t.column = 0, 0
 	}
 	t.Pos = snap(t.Text, t.Pos)
 }
@@ -536,7 +543,7 @@ func (t *TextArea) Selection() (from, to int) {
 // Select selects a range of Text and puts the cursor at the end of it.
 func (t *TextArea) Select(from, to int) {
 	t.Pos, t.anchor = snap(t.Text, to), snap(t.Text, from)+1
-	t.text, t.pos = t.Text, t.Pos
+	t.text, t.pos, t.column = t.Text, t.Pos, 0
 }
 
 // Selected returns the selected text. To copy it, pass it to [Term.Copy].
@@ -578,6 +585,9 @@ func (t *TextArea) Handle(ev Event) bool {
 			break
 		}
 		x, y, ok := t.view.Hit(ev)
+		if ev.Key&^mods == MouseRelease {
+			ev.Key = MouseRelease // whatever is held by now
+		}
 		switch ev.Key &^ Shift {
 		case WheelUp:
 			vertical = -3

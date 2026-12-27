@@ -68,10 +68,10 @@ const (
 	WheelRight
 )
 
-const keyNames = "esc enter tab backspace insert delete home end pgup pgdn " +
+var keyNames = strings.Fields("esc enter tab backspace insert delete home end pgup pgdn " +
 	"up down right left f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 " +
 	"mouse-left mouse-middle mouse-right mouse-release mouse-drag " +
-	"wheel-up wheel-down wheel-left wheel-right"
+	"wheel-up wheel-down wheel-left wheel-right")
 
 // Rune returns the character k types into a text field, or 0 if it is not a
 // plain character.
@@ -100,9 +100,8 @@ func (k Key) String() string {
 	case k < KeyEsc:
 		return s + string(rune(k))
 	}
-	names := strings.Fields(keyNames)
-	if i := k - KeyEsc; i < Key(len(names)) {
-		return s + names[i]
+	if i := k - KeyEsc; i < Key(len(keyNames)) {
+		return s + keyNames[i]
 	}
 	return s + "unknown"
 }

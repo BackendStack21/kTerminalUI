@@ -17,7 +17,7 @@ useful it is otherwise.
    changes its direction, and no width that the terminal sees differently may damage the
    screen. Text gets to the screen only through `next` in `text.go`, or `single` in
    `view.go` for lone characters.
-4. **No allocations per frame**, and no work for what did not change or is not visible.
+4. **No allocations per frame**, other than for the names of keys in `Help`, and no work for what did not change or is not visible.
 5. **The terminal is given back**, whatever happens.
 6. **Go 1.21**, Linux and macOS. Newer functions of the standard library are out.
 7. **What the documentation says is literally true.** The `Fuzz*Contract` tests take it
@@ -89,8 +89,8 @@ Never weaken, skip or delete a test in order to get to green.
 - **Auto-wrap is off**, except for a moment for marks in the last column. Anything of
   uncertain width there scrolls the screen without the renderer knowing.
 - **Terminals join characters across cells.** tmux adds marks, joiners, flags and skin tones
-  to whatever is before them, even after the cursor was moved, and tmux 3.4 has room for some
-  23 bytes per cell. So text must not end in a joiner, and halves of things become U+FFFD.
+  to whatever is before them, even after the cursor was moved, and tmux 3.4 has room for
+  21 bytes per cell. So text must not end in a joiner, and halves of things become U+FFFD.
   `TestHostileText` in `bench` is what finds such things: run it dozens of times, with tmux 3.4
   as well as the latest, and with the C library of the latest Ubuntu, from which tmux takes
   the widths. It prints a seed, which `SEED=... go test -run HostileText` repeats.

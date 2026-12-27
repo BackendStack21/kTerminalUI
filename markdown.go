@@ -885,6 +885,9 @@ func entity(s string) (string, int) {
 	if t == s || t == "\uFFFD" || len(t) > 1 && t[len(t)-1] == ';' { // the last is for &copyright;
 		return "", 0
 	}
+	if strings.ContainsAny(t, "\t\r\n") {
+		t = " " // in the source it would be no more than that, too
+	}
 	return t, len(s)
 }
 
@@ -913,6 +916,27 @@ func unescape(s string) string {
 	}
 	return b.String()
 }
+
+// visible writes blanks in an address other than spaces like %C2%A0. Many of them would
+// hide that it goes on, and rows of spaces are never shown.
+func visible(address string) string {
+	if strings.IndexFunc(address, hides) < 0 {
+		return address
+	}
+	var b strings.Builder
+	for _, r := range address {
+		if !hides(r) {
+			b.WriteRune(r)
+			continue
+		}
+		for _, c := range []byte(string(r)) {
+			b.Write([]byte{'%', "0123456789ABCDEF"[c>>4], "0123456789ABCDEF"[c&15]})
+		}
+	}
+	return b.String()
+}
+
+func hides(r rune) bool { return r != ' ' && unicode.IsSpace(r) || r == 0x2800 }
 
 // index returns where one of chars is in s, unless it is escaped.
 func index(s, chars string) int {
@@ -979,7 +1003,7 @@ func destination(s string) (address string, n int) {
 	if i == len(s) || s[i] != ')' {
 		return "", 0
 	}
-	return unescape(address), i + 1
+	return visible(unescape(address)), i + 1
 }
 
 func punctuation(r rune) bool { return unicode.IsPunct(r) || unicode.IsSymbol(r) }

@@ -68,6 +68,7 @@ func TestMarkdown(t *testing.T) {
 		{"indented after a table", 20, "a|b\n-|-\n    ```\n    # x\n\n**y**", []string{"b{a}  d{ │ }b{b}", "d{────┼──}", "```", "# x", "", "b{y}"}},
 		{"empty items end", 20, "+ + \n\n    a", []string{"• • ", "  ", "  a"}},
 		{"backslashes at the end", 20, "a\\\\\\\nb", []string{"a\\", "b"}},
+		{"line breaks from entities", 20, "a&#10;&#10;&#10;b&#9;c", []string{"a   b c"}},
 		{"runs of blanks", 12, "a" + strings.Repeat(" ", 99) + "b  c `d  e" + strings.Repeat(" ", 99) + "f`", []string{"a           ", "b  c c{d  e   }", "c{f}"}},
 		{"blanks in cells", 20, "a|b\n-|-\nc" + strings.Repeat(" ", 99) + "d|e", []string{"b{a}               d{ │ }b{b}", "d{─────────────────┼──}", "c               d{ │ }e", "d               d{ │ }"}},
 		{"escaped addresses", 100, `[wiki](https://en.wikipedia.org/wiki/Go_\(game\)) [a](b\)c) [http://a/?b&amp;c](http://a/?b&amp;c) [c](d "t\"u") [e](<f\>g>) [h](i (t\)u)) [j](k\l\\)`, []string{"u{wiki}d{ (https://en.wikipedia.org/wiki/Go_(game))} u{a}d{ (b)c)} u{http://a/?b&c} u{c}d{ (d)} u{e}d{ (f>g)} u{h}d{ (i)} u{j}d{ (k\\l\\)}"}},
@@ -205,6 +206,19 @@ func TestMarkdownBombs(t *testing.T) {
 			}
 			if n := len(m.Shown()); n > 100*len(s) {
 				t.Errorf("%q becomes %d times as long", name, n/len(s))
+			}
+		}
+	}
+}
+
+func TestAddressCannotHideItsEnd(t *testing.T) {
+	for _, blank := range []string{"&#10;", "&NewLine;", "&#9;", "&#13;", "&#32;", "&nbsp;", "\u00a0", "\u3000", "\u2003", "&#8232;", "\u2800"} {
+		for _, address := range []string{"https://bank.com" + strings.Repeat(blank, 300) + "@evil.com/", "<https://bank.com" + strings.Repeat(blank, 300) + "@evil.com/>"} {
+			var m Markdown
+			s := NewScreen(40, 5)
+			m.Draw(s.View(), "Log in [here]("+address+").")
+			if !strings.Contains(s.String(), "bank") || !strings.Contains(s.String(), "evil.com") && !strings.Contains(s.String(), "%") {
+				t.Errorf("%q:\n%s", blank, s)
 			}
 		}
 	}
