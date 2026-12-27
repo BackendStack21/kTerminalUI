@@ -158,7 +158,7 @@ func build(dir string) (map[string]string, error) {
 		"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "ktui", "alternateName": "kTerminalUI", "description": about,
 		"url": site, "image": site + "card.png", "codeRepository": "https://" + module, "license": "https://opensource.org/license/mit",
 		"programmingLanguage": "Go", "runtimePlatform": []string{"Linux", "macOS"}, "keywords": "Go, Golang, TUI, terminal, user interface, zero dependencies",
-		"author": map[string]string{"@type": "Organization", "name": "BackendStack21", "url": "https://github.com/BackendStack21"},
+		"author": map[string]string{"@type": "Organization", "name": "21no.de", "url": "https://21no.de"},
 	})
 	if err != nil {
 		return nil, err
