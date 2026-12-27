@@ -1,0 +1,394 @@
+package ktui
+
+import (
+	"unicode/utf8"
+	"unsafe"
+)
+
+// Render appends to out the escape sequences that turn the previously rendered
+// frame into the current one, and returns the extended slice. Nothing is
+// appended if nothing changed. It does not allocate if out has room.
+func (s *Screen) Render(out []byte) []byte {
+	if s.curY >= 0 && s.shape != s.Cursor {
+		s.shape = s.Cursor
+		out = append(appendInt(append(out, "\x1b["...), int(s.shape)), " q"...)
+	}
+	start := len(out)
+	// Synchronized output: supporting terminals apply the frame atomically,
+	// the others ignore the request.
+	out = append(out, "\x1b[?2026h"...)
+	if s.shownY >= 0 {
+		out = append(out, "\x1b[?25l"...)
+	}
+	body := len(out)
+
+	if s.repaint {
+		s.repaint = false
+		out = append(out, "\x1b[0m\x1b[H\x1b[2J"...)
+		s.style, s.cx, s.cy = Style{}, 0, 0
+		clear(s.front)
+	}
+	scrolled := false
+	for y := 0; y < s.H; y++ {
+		b, f := s.rows(y)
+		if equal(b, f) {
+			continue
+		}
+		if !scrolled {
+			// Changing neighbours suggest that something has moved.
+			if b1, f1 := s.rows(min(y+1, s.H-1)); !equal(b1, f1) {
+				scrolled = true
+				if out = s.scroll(out, y); equal(b, f) {
+					continue
+				}
+			}
+		}
+		out = s.renderRow(out, y, b, f)
+		copy(f, b)
+	}
+
+	if len(out) == body {
+		out = out[:start]
+		if s.curY < 0 && s.shownY < 0 || s.curY == s.shownY && s.curX == s.shownX {
+			return out
+		}
+		if s.curY < 0 {
+			s.shownY = -1
+			return append(out, "\x1b[?25l"...)
+		}
+		out = s.move(out, s.curX, s.curY)
+		if s.shownY < 0 {
+			out = append(out, "\x1b[?25h"...)
+		}
+		s.shownX, s.shownY = s.curX, s.curY
+		return out
+	}
+	if s.curY >= 0 {
+		out = s.move(out, s.curX, s.curY)
+		out = append(out, "\x1b[?25h"...)
+	}
+	s.shownX, s.shownY = s.curX, s.curY
+	return append(out, "\x1b[?2026l"...)
+}
+
+// rows returns row y of the back and front buffers.
+func (s *Screen) rows(y int) (b, f []cell) {
+	i := y * s.W
+	return s.back[i : i+s.W], s.front[i : i+s.W]
+}
+
+// scroll looks for a block of rows from y on that has moved up or down since the
+// last frame, and if there is one makes the terminal move it, which takes a few
+// bytes instead of redrawing it all.
+func (s *Screen) scroll(out []byte, y int) []byte {
+	// Look for one row of the new frame in the old one: the first, from the
+	// second changed one on, that is not just background.
+	probe := y + 1
+	for probe < s.H {
+		if b, _ := s.rows(probe); b[0] != b[len(b)/2] || b[0] != b[len(b)/4] {
+			break
+		}
+		probe++
+	}
+	if probe >= s.H {
+		return out
+	}
+	p, _ := s.rows(probe)
+	lo, hi, by, best := 0, 0, 0, 2 // rows to be gained for it to be worthwhile
+	for from := y; from < s.H; from++ {
+		if _, f := s.rows(from); from == probe || !equal(p, f) {
+			continue
+		}
+		// Rows [a, b) of the new frame are rows [a+d, b+d) of the old one.
+		d := from - probe
+		a, b := probe, probe+1
+		for a > y && a+d > y && s.moved(a-1, d) {
+			a--
+		}
+		for b < s.H && b+d < s.H && s.moved(b, d) {
+			b++
+		}
+		gain := -max(d, -d)
+		for i := a; i < b; i++ {
+			if n, o := s.rows(i); !equal(n, o) {
+				gain++
+			}
+		}
+		if gain > best {
+			lo, hi, by, best = min(a, a+d), max(b, b+d), d, gain
+		}
+	}
+	if by == 0 {
+		return out
+	}
+	out = s.pen(out, Style{}) // rows scrolled in take on the current background
+	out = append(out, "\x1b["...)
+	out = append(appendInt(out, lo+1), ';')
+	out = append(appendInt(out, hi), "r\x1b["...)
+	region := s.front[lo*s.W : hi*s.W]
+	if n := by * s.W; n > 0 {
+		out = append(appendInt(out, by), 'S')
+		copy(region, region[n:])
+		clear(region[len(region)-n:])
+	} else {
+		out = append(appendInt(out, -by), 'T')
+		copy(region[-n:], region)
+		clear(region[:-n])
+	}
+	s.cx, s.cy = 0, 0
+	return append(out, "\x1b[r"...)
+}
+
+// moved reports whether row y of the new frame is row y+d of the old one.
+func (s *Screen) moved(y, d int) bool {
+	b, _ := s.rows(y)
+	_, f := s.rows(y + d)
+	return equal(b, f)
+}
+
+// equal reports whether two rows are identical. Converting to string without
+// copying gets us memequal, some ten times faster than comparing cell by cell.
+func equal(a, b []cell) bool {
+	if len(a) == 0 {
+		return true
+	}
+	n := len(a) * int(unsafe.Sizeof(a[0]))
+	return unsafe.String((*byte)(unsafe.Pointer(&a[0])), n) ==
+		unsafe.String((*byte)(unsafe.Pointer(&b[0])), n)
+}
+
+func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
+	end := len(b) // everything from here on is blank in the new frame
+	for end > 0 && b[end-1] == (cell{}) {
+		end--
+	}
+	for x := 0; x < len(b); {
+		c := b[x]
+		if c == f[x] {
+			x++
+			continue
+		}
+		if d := x - s.cx; s.cy == y && s.cx >= 0 && d > 0 && d <= 4 && s.plain(b[s.cx:x]) {
+			// Rewriting a few unchanged cells is shorter than skipping them.
+			for _, g := range b[s.cx:x] {
+				out = append(out, byte(max(g.r, ' ')))
+			}
+			s.cx = x
+		}
+		out = s.move(out, x, y)
+		out = s.pen(out, c.Style)
+		if x >= end && len(b)-x > 3 {
+			return append(out, "\x1b[K"...)
+		}
+		n, sure := 1, true
+		if x+1 < len(b) && b[x+1].r == tail {
+			n = 2
+		}
+		switch {
+		case c.r <= 0:
+			out = append(out, ' ')
+		case c.r < utf8.RuneSelf:
+			out = append(out, byte(c.r))
+		case c.r < clusterLo:
+			out = utf8.AppendRune(out, c.r)
+			sure = c.r < 0x1f000
+		default:
+			g := s.clusters[c.r-clusterLo]
+			sure = false
+			if r, _ := utf8.DecodeRuneInString(g); x+n == len(b) && !pictographic(r) {
+				// Without auto-wrap the cursor stays on the last column, and
+				// some terminals (tmux) then add combining characters to the
+				// cell before it. Emoji have to take their chances: if the
+				// terminal finds them too wide, wrapping would be worse.
+				out = append(out, "\x1b[?7h"...)
+				out = append(out, g...)
+				out = append(out, "\x1b[?7l"...)
+				break
+			}
+			out = append(out, g...)
+		}
+		x += n
+		s.cx = x
+		if !sure {
+			// Terminals disagree about the width of emoji and clusters.
+			// Reposition explicitly instead of trusting this one's opinion.
+			s.cx = -1
+		}
+	}
+	return out
+}
+
+// plain reports whether cells are all ASCII in the current pen.
+func (s *Screen) plain(cells []cell) bool {
+	for _, c := range cells {
+		if c.Style != s.style || uint32(c.r) >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Screen) move(out []byte, x, y int) []byte {
+	switch {
+	case s.cx == x && s.cy == y:
+		return out
+	case s.cy == y && s.cx >= 0 && x > s.cx:
+		out = append(out, "\x1b["...)
+		if x > s.cx+1 {
+			out = appendInt(out, x-s.cx)
+		}
+		out = append(out, 'C')
+	case x == 0 && y == s.cy+1:
+		out = append(out, "\r\n"...)
+	default:
+		out = append(out, "\x1b["...)
+		out = appendInt(out, y+1)
+		if x > 0 {
+			out = append(out, ';')
+			out = appendInt(out, x+1)
+		}
+		out = append(out, 'H')
+	}
+	s.cx, s.cy = x, y
+	return out
+}
+
+// pen switches the terminal's current style to st.
+func (s *Screen) pen(out []byte, st Style) []byte {
+	cur := s.style
+	if st == cur {
+		return out
+	}
+	s.style = st
+	if s.Colors == NoColor {
+		st.Fg, st.Bg, cur.Fg, cur.Bg = 0, 0, 0, 0
+		if st == cur {
+			return out
+		}
+	}
+	out = append(out, "\x1b["...)
+	if cur.Attr&^st.Attr != 0 || st == (Style{}) {
+		out = append(out, "0;"...)
+		cur = Style{}
+	}
+	if on := st.Attr &^ cur.Attr; on != 0 {
+		for i := 0; i < len("1234579"); i++ {
+			if on&(1<<i) != 0 {
+				out = append(out, "1234579"[i], ';')
+			}
+		}
+	}
+	if st.Fg != cur.Fg {
+		out = s.color(out, st.Fg, 30)
+	}
+	if st.Bg != cur.Bg {
+		out = s.color(out, st.Bg, 40)
+	}
+	out[len(out)-1] = 'm'
+	return out
+}
+
+// color appends the SGR parameters selecting c, where base is 30 for the
+// foreground and 40 for the background.
+func (s *Screen) color(out []byte, c Color, base int) []byte {
+	if c == 0 {
+		return append(out, byte('0'+base/10), '9', ';')
+	}
+	rgb := c&^0xffffff == colorRGB
+	if rgb && s.Colors == Colors256 {
+		c, rgb = to256(c), false
+	}
+	if s.Colors == Colors16 && (rgb || c&0xff > 15) {
+		c, rgb = to16(c), false
+	}
+	if rgb {
+		out = append(out, byte('0'+base/10), '8', ';', '2', ';')
+		out = append(appendInt(out, int(c>>16&0xff)), ';')
+		out = append(appendInt(out, int(c>>8&0xff)), ';')
+		return append(appendInt(out, int(c&0xff)), ';')
+	}
+	switch i := int(c & 0xff); {
+	case i < 8:
+		out = appendInt(out, base+i)
+	case i < 16:
+		out = appendInt(out, base+60+i-8)
+	default:
+		out = append(out, byte('0'+base/10), '8', ';', '5', ';')
+		out = appendInt(out, i)
+	}
+	return append(out, ';')
+}
+
+// to256 maps a 24-bit colour to the nearest entry of the xterm colour cube or
+// grey ramp.
+func to256(c Color) Color {
+	r, g, b := int(c>>16&0xff), int(c>>8&0xff), int(c&0xff)
+	step := func(v int) int { // nearest of 0, 95, 135, 175, 215, 255
+		if v < 48 {
+			return 0
+		}
+		return max(1, (v-35)/40)
+	}
+	level := func(i int) int {
+		if i == 0 {
+			return 0
+		}
+		return 55 + 40*i
+	}
+	dist := func(x, y, z int) int { return (r-x)*(r-x) + (g-y)*(g-y) + (b-z)*(b-z) }
+	ri, gi, bi := step(r), step(g), step(b)
+	k := min(max(((r+g+b)/3-3)/10, 0), 23)
+	if v := 8 + 10*k; dist(v, v, v) < dist(level(ri), level(gi), level(bi)) {
+		return Index(uint8(232 + k))
+	}
+	return Index(uint8(16 + 36*ri + 6*gi + bi))
+}
+
+// to16 maps a colour outside the 16 ANSI ones to one of them.
+func to16(c Color) Color {
+	if c&^0xffffff == colorIndex {
+		if i := c & 0xff; i >= 232 {
+			c = RGB(uint32(8+10*(i-232)) * 0x010101)
+		} else {
+			i -= 16
+			c = RGB(uint32(i/36*51<<16 | i/6%6*51<<8 | i%6*51))
+		}
+	}
+	r, g, b := c>>16&0xff, c>>8&0xff, c&0xff
+	hi := max(r, g, b)
+	if hi < 48 {
+		return Black
+	}
+	var i Color // channels within half of the strongest one count as lit
+	if r > hi/2 {
+		i |= 1
+	}
+	if g > hi/2 {
+		i |= 2
+	}
+	if b > hi/2 {
+		i |= 4
+	}
+	switch {
+	case i == 7 && hi < 160:
+		return Gray
+	case hi >= 224:
+		return BrightWhite - 7 + i
+	}
+	return Black + i
+}
+
+func appendInt(out []byte, n int) []byte {
+	if n >= 10 {
+		if n >= 100 {
+			out = appendInt(out, n/100)
+			n %= 100
+			out = append(out, byte('0'+n/10))
+			n %= 10
+			return append(out, byte('0'+n))
+		}
+		out = append(out, byte('0'+n/10))
+		n %= 10
+	}
+	return append(out, byte('0'+n))
+}
