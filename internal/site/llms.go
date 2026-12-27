@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/doc"
+	"regexp"
 	"strings"
 )
 
@@ -98,7 +99,7 @@ A complete program:
 
 	b.Reset()
 	b.WriteString(head)
-	b.WriteString("In the examples below, `dim`, `bold` and `field` are styles like `ktui.Style{Attr: ktui.Dim}`, and `draw` and `handle` are what `t.Run` takes.\n")
+	b.WriteString("In the examples below, `dim`, `bold` and `field` are styles like `ktui.Style{Attr: ktui.Dim}`, and `draw` is what `t.Run` takes. `handle` reports whether the event was used. Do not pass it to `t.Run`, where false means to quit: resizing the window would end the program. Call it from a function that returns true instead.\n")
 	seen := map[string]bool{}
 	for _, c := range components {
 		fmt.Fprintf(&b, "\n## %s\n\n%s\n\n%s\n\n```go\n%s\n```\n", c.title, c.intro, hints[c.id], c.code)
@@ -147,9 +148,20 @@ func (a *api) plainFunc(b *strings.Builder, f *doc.Func) {
 	fmt.Fprintf(b, "\n`%s`\n\n%s", a.print(&d), a.markdown(f.Doc))
 }
 
+var (
+	link    = regexp.MustCompile(`\\\[([\w.]+)\]`)
+	escaped = regexp.MustCompile("\\\\([\\\\`*_<>\\[#])")
+)
+
 func (a *api) markdown(s string) string {
 	p := a.pkg.Parser()
 	p.LookupSym = func(string, string) bool { return false } // nothing to link to
 	p.LookupPackage = func(string) (string, bool) { return "", false }
-	return strings.NewReplacer(`\[`, "", `\]`, "").Replace(string(a.pkg.Printer().Markdown(p.Parse(s))))
+	lines := strings.Split(string(a.pkg.Printer().Markdown(p.Parse(s))), "\n")
+	for i, l := range lines {
+		if !strings.HasPrefix(l, "\t") { // in code nothing is escaped
+			lines[i] = escaped.ReplaceAllString(link.ReplaceAllString(l, "$1"), "$1")
+		}
+	}
+	return strings.Join(lines, "\n")
 }

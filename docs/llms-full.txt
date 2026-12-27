@@ -1,6 +1,6 @@
 # ktui
 
-> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 6,079 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
+> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 6,084 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
 
 Install: `go get github.com/BackendStack21/kTerminalUI`
 
@@ -58,7 +58,7 @@ func main() {
 }
 ```
 
-In the examples below, `dim`, `bold` and `field` are styles like `ktui.Style{Attr: ktui.Dim}`, and `draw` and `handle` are what `t.Run` takes.
+In the examples below, `dim`, `bold` and `field` are styles like `ktui.Style{Attr: ktui.Dim}`, and `draw` is what `t.Run` takes. `handle` reports whether the event was used. Do not pass it to `t.Run`, where false means to quit: resizing the window would end the program. Call it from a function that returns true instead.
 
 ## Input
 
@@ -190,7 +190,7 @@ Draw shows the text, scrolled so that the cursor is visible, and puts the termin
 
 `func (t *TextArea) Handle(ev Event) bool`
 
-Handle processes typing, pasting, the usual editing keys, and selecting text with Shift or the mouse. It leaves Esc and Tab to the caller. To insert a tab, pass it Event{Kind: EventPaste, Text: "\\t"}.
+Handle processes typing, pasting, the usual editing keys, and selecting text with Shift or the mouse. It leaves Esc and Tab to the caller. To insert a tab, pass it Event{Kind: EventPaste, Text: "\t"}.
 
 `func (t *TextArea) Lines(w int) int`
 
@@ -202,7 +202,7 @@ Select selects a range of Text and puts the cursor at the end of it.
 
 `func (t *TextArea) Selected() string`
 
-Selected returns the selected text. To copy it, pass it to Term.Copy].
+Selected returns the selected text. To copy it, pass it to Term.Copy.
 
 `func (t *TextArea) Selection() (from, to int)`
 
@@ -321,8 +321,9 @@ Embeds `Viewport`, so scrolling, `Follow`, `Highlight` and `Handle` are there. `
 doc := ktui.Markdown{Viewport: ktui.Viewport{Follow: true}}
 
 draw := func(v ktui.View) {
-	v.CutRight(1).Scrollbar(doc.Top, v.H, doc.Lines())
+	bar := v.CutRight(1)
 	doc.Draw(v, text) // text grows as the answer arrives
+	bar.Scrollbar(doc.Top, v.H, doc.Lines())
 }
 handle := doc.Handle
 ```
@@ -417,7 +418,7 @@ handle := func(ev ktui.Event) bool {
 
 ### type Picker
 
-Picker is a List] with a title and a filter. Typing / starts filtering, Enter returns to the list and Esc removes the filter. Matching is fuzzy and the best matches come first.
+Picker is a List with a title and a filter. Typing / starts filtering, Enter returns to the list and Esc removes the filter. Matching is fuzzy and the best matches come first.
 
 Unlike other widgets it is told about its data only when that changes, by means of Update, because filtering a lot of items takes time.
 
@@ -484,7 +485,7 @@ handle := t.Handle
 
 ### type Table
 
-Table is a List] whose rows are divided into columns below a header.
+Table is a List whose rows are divided into columns below a header.
 
 ```go
 type Table struct {
@@ -500,7 +501,7 @@ Draw calls cell to draw each visible cell of n rows.
 
 ### type Column
 
-Column describes a column of a Table].
+Column describes a column of a Table.
 
 ```go
 type Column struct {
@@ -558,7 +559,7 @@ Handle processes the keys of a list, and Right, Left and Space to open and close
 
 ### type Node
 
-Node is an entry of a Tree].
+Node is an entry of a Tree.
 
 ```go
 type Node struct {
@@ -775,7 +776,7 @@ Toggle stops or starts it.
 
 ### type Timer
 
-Timer is a Stopwatch] that counts down. It keeps running when the time is over, so check Done, for example on every EventTick.
+Timer is a Stopwatch that counts down. It keeps running when the time is over, so check Done, for example on every EventTick.
 
 ```go
 type Timer struct {
@@ -881,7 +882,7 @@ Draw shows the bindings that are enabled. What does not fit is left out, except 
 
 ### type Binding
 
-Binding is an action and the keys that trigger it, for use with Help].
+Binding is an action and the keys that trigger it, for use with Help.
 
 ```go
 type Binding struct {
@@ -920,7 +921,7 @@ draw := func(v ktui.View) {
 
 ### type View
 
-View is a rectangle of a Screen] with its own coordinates. Everything drawn through it is clipped to it. Views are plain values: create, copy, keep and discard them freely, but do not draw on one after the screen was resized. Drawing on the zero View does nothing.
+View is a rectangle of a Screen with its own coordinates. Everything drawn through it is clipped to it. Views are plain values: create, copy, keep and discard them freely, but do not draw on one after the screen was resized. Drawing on the zero View does nothing.
 
 Layout works by cutting: the Cut methods slice a strip off a view and return it, leaving the remainder behind.
 
@@ -999,7 +1000,7 @@ PrintFit is like Print, but if s does not fit it ends in an ellipsis.
 
 `func (v View) PrintMatch(x, y int, st, matched Style, s, pattern string) int`
 
-PrintMatch is like Print, but draws the characters that match a Fuzzy] pattern in the style matched.
+PrintMatch is like Print, but draws the characters that match a Fuzzy pattern in the style matched.
 
 `func (v View) PrintRight(y int, st Style, s string)`
 
@@ -1027,7 +1028,7 @@ Sub returns the part of the w by h rectangle at x, y that lies within v.
 
 `func (v View) Text(st Style, s string, skip int) int`
 
-Text draws s word-wrapped to the width of v, leaving out the first skip lines. It returns the total number of lines s takes up, as by Wrap].
+Text draws s word-wrapped to the width of v, leaving out the first skip lines. It returns the total number of lines s takes up, as by Wrap.
 
 ### type Border
 
@@ -1068,7 +1069,7 @@ Flush brings the terminal up to date with what has been drawn, in one write. Dur
 
 `func (t *Term) Pause(fn func()) error`
 
-Pause gives the terminal back while fn runs, for example to start an editor. Input that was not read yet may be lost. It returns ErrTerminated] if the program has to quit instead of coming back.
+Pause gives the terminal back while fn runs, for example to start an editor. Input that was not read yet may be lost. It returns ErrTerminated if the program has to quit instead of coming back.
 
 `func (t *Term) Poll(wait time.Duration) (Event, bool)`
 
@@ -1082,7 +1083,7 @@ Post queues data to be delivered as an EventUser. It never blocks and may be cal
 
 Run is the main loop: it draws a frame, waits for events, passes them to handle, and repeats until handle returns false. Draw is given a blank view of the whole screen every time. If events arrive faster than frames can be drawn, several are handled per frame.
 
-Run closes t before returning, also when draw or handle panics. It returns ErrTerminated] after an EventQuit, whatever handle says to it. If one of them closes t, that is as good as handle returning false.
+Run closes t before returning, also when draw or handle panics. It returns ErrTerminated after an EventQuit, whatever handle says to it. If one of them closes t, that is as good as handle returning false.
 
 `func (t *Term) Suspend() error`
 
@@ -1090,7 +1091,7 @@ Suspend stops the process like Ctrl+Z does in other programs, until the user bri
 
 ### type Options
 
-Options configures a Term]. The zero value is fine.
+Options configures a Term. The zero value is fine.
 
 ```go
 type Options struct {
@@ -1123,7 +1124,7 @@ Vi translates the movement keys of vi to those that the widgets understand, for 
 
 ### type EventKind
 
-EventKind tells what an Event] is about.
+EventKind tells what an Event is about.
 
 ```go
 type EventKind uint8
@@ -1228,7 +1229,7 @@ type Style struct {
 
 ### type Color
 
-Color is a packed terminal colour. The zero value means "inherit": the colour of the enclosing View.Paint], or the terminal default.
+Color is a packed terminal colour. The zero value means "inherit": the colour of the enclosing View.Paint, or the terminal default.
 
 ```go
 type Color uint32
@@ -1289,9 +1290,9 @@ const (
 
 ### type Screen
 
-Screen is a double-buffered grid of cells. Draw into it through a View]; Screen.Render] then produces the bytes that take a terminal from the previous frame to the new one.
+Screen is a double-buffered grid of cells. Draw into it through a View; Screen.Render then produces the bytes that take a terminal from the previous frame to the new one.
 
-A Screen does no I/O, so it is also what you use to test and benchmark user interfaces. Programs normally use the one embedded in Term].
+A Screen does no I/O, so it is also what you use to test and benchmark user interfaces. Programs normally use the one embedded in Term.
 
 ```go
 type Screen struct {
@@ -1400,7 +1401,7 @@ var (
 var ErrTerminated = errors.New("ktui: terminated")
 ```
 
-ErrTerminated is returned by Term.Run] when the terminal was closed or the process was asked to terminate by a signal. If the program is stuck, the same signal a second later terminates it the hard way.
+ErrTerminated is returned by Term.Run when the terminal was closed or the process was asked to terminate by a signal. If the program is stuck, the same signal a second later terminates it the hard way.
 
 `func Fuzzy(pattern, s string) (score int, ok bool)`
 

@@ -328,8 +328,9 @@ func markdown() demo {
 	doc := ktui.Markdown{Viewport: ktui.Viewport{Follow: true}}
 
 	draw := func(v ktui.View) {
-		v.CutRight(1).Scrollbar(doc.Top, v.H, doc.Lines())
+		bar := v.CutRight(1)
 		doc.Draw(v, text) // text grows as the answer arrives
+		bar.Scrollbar(doc.Top, v.H, doc.Lines())
 	}
 	handle := doc.Handle
 	// end

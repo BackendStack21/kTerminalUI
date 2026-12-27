@@ -249,7 +249,12 @@ func (t *Term) enter() error {
 	raw.Cflag |= syscall.CS8
 	raw.Cc[syscall.VMIN], raw.Cc[syscall.VTIME] = 1, 0
 	_, set := termiosRequests()
-	if err := ioctl(t.fd, set, unsafe.Pointer(&raw)); err != nil {
+	switch err := ioctl(t.fd, set, unsafe.Pointer(&raw)); err {
+	case nil:
+	case syscall.EIO, syscall.ENXIO: // it was closed during Pause
+		t.done = true
+		return ErrTerminated
+	default:
 		return os.NewSyscallError("ioctl", err)
 	}
 	t.raw = true

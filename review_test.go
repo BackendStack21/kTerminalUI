@@ -510,6 +510,17 @@ func TestPrintFitStopsAtTheEdge(t *testing.T) {
 	}
 }
 
+func TestHangupDuringPause(t *testing.T) {
+	p := newPTY(t)
+	term := p.open(Options{})
+	if err := term.Pause(p.hangUp); err != ErrTerminated {
+		t.Error(err)
+	}
+	if ev, ok := term.Poll(time.Second); !ok || ev.Kind != EventQuit {
+		t.Errorf("%+v", ev)
+	}
+}
+
 func TestNewMarksBeforeFlag(t *testing.T) {
 	s := NewScreen(10, 1)
 	e := newEmulator(t, 10, 1)

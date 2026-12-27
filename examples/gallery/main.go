@@ -150,8 +150,9 @@ func viewport() tab {
 	vp := ktui.Viewport{Numbers: true, Mark: ktui.Style{Fg: ktui.Black, Bg: ktui.Yellow}}
 	vp.Highlight(regexp.MustCompile(`(?i)gopher\w*`).FindAllStringIndex(text, -1))
 	return tab{"viewport", func(v ktui.View) {
-		v.CutBottom(1).PrintRight(0, dim, fmt.Sprintf("%d%%", vp.Percent()))
+		status := v.CutBottom(1)
 		vp.Draw(v, text)
+		status.PrintRight(0, dim, fmt.Sprintf("%d%%", vp.Percent()))
 	}, func(ev ktui.Event) bool {
 		switch {
 		case wrap.Is(ev):
@@ -191,8 +192,9 @@ What it does not know, it shows: <b>HTML</b>.
 func markdown() tab {
 	md := ktui.Markdown{Heading: ktui.Style{Fg: ktui.Cyan, Attr: ktui.Bold}}
 	return tab{"markdown", func(v ktui.View) {
-		v.CutRight(1).Scrollbar(md.Top, v.H, md.Lines())
+		bar := v.CutRight(1)
 		md.Draw(v, readme)
+		bar.Scrollbar(md.Top, v.H, md.Lines())
 	}, func(ev ktui.Event) bool { return md.Handle(ktui.Vi(ev)) }, nil}
 }
 
