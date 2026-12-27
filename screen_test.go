@@ -235,6 +235,13 @@ func (e *emulator) sgr(p []int) {
 func (e *emulator) check(s *Screen) {
 	e.t.Helper()
 	ref := newEmulator(e.t, e.w, e.h)
+	bare := func(i int) bool { // for a flag after it, an emoji is drawn without what makes it wide
+		if c := s.back[i]; c.r >= clusterLo && i%e.w+2 < e.w && s.back[i+1].r == tail && s.flag(s.back[i+2].r) {
+			r, n := utf8.DecodeRuneInString(s.clusters[c.r-clusterLo])
+			return RuneWidth(r) == 1 && e.text[i] == s.clusters[c.r-clusterLo][:n]
+		}
+		return false
+	}
 	for i, c := range s.back {
 		ref.fg, ref.bg, ref.attr = "", "", [10]bool{}
 		var sgr []byte
@@ -249,7 +256,7 @@ func (e *emulator) check(s *Screen) {
 		switch {
 		case c.r == tail:
 			want = ""
-			if e.old && narrows(e.text[i-1]) {
+			if e.old && narrows(e.text[i-1]) || bare(i-1) && e.text[i] == " " {
 				want = " "
 			}
 		case c.r >= clusterLo:
@@ -259,6 +266,8 @@ func (e *emulator) check(s *Screen) {
 			}
 			if r, n := utf8.DecodeRuneInString(want); i%e.w+RuneWidth(r) == e.w && e.text[i] == want[:n] && !flat(want) {
 				want = want[:n] // the marks are left out
+			} else if bare(i) {
+				want = want[:n]
 			}
 		case c.r > 0:
 			want = string(c.r)
