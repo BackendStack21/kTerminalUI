@@ -128,7 +128,7 @@ func next(s string) (r rune, n, w int) {
 			if c == 0xfe0f {
 				w = 2 // emoji presentation selector
 			}
-			if c != 0x200d && c < 0xe0000 {
+			if c != 0x200d && c != 0xfe0f && c < 0xe0000 {
 				most = maxMarks
 			}
 			if c == 0x200d && pictographic(base) {

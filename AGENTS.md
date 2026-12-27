@@ -100,6 +100,7 @@ Never weaken, skip or delete a test in order to get to green.
   pieces. `next(final)` says whether more is to come; time decides that in `term.go`.
 - **The peer may be hostile.** A window size, a coordinate, a reply or a paste is input
   from outside like any other: bound it.
+- **Go 1.21 knows Unicode 15.0 only.** Characters in tests have to be older than that.
 - **macOS** waits for the terminal to take all output before a process can exit, and its
   pseudo-terminals have small buffers. Tests that pass on Linux may hang there.
 - `Print` has a fast path for ASCII, and `equal` compares cells as bytes, so a `cell` must

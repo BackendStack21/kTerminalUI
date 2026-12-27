@@ -188,7 +188,14 @@ func FuzzViewContract(f *testing.F) {
 		case 14:
 			v.PrintRight(tp.byte()%8, st, str)
 			v.PrintCenter(tp.byte()%8, st, str)
-			v.PrintMatch(tp.num(), tp.byte()%8, st, st, str, tp.str())
+			x, y, pattern := tp.num(), tp.byte()%8, tp.str()
+			end := v.PrintMatch(x, y, st, st, str, pattern)
+			a, b := v, v // it is like Print
+			a.s, b.s = NewScreen(w, h), NewScreen(w, h)
+			a.PrintMatch(x, y, st, st, str, pattern)
+			if want := b.Print(x, y, st, str); end != want || a.s.String() != b.s.String() {
+				t.Fatalf("%q ends at %d as\n%s, not at %d as\n%s", str, end, a.s, want, b.s)
+			}
 		case 15: // widgets on any view
 			(&Table{Cols: []Column{{str, 3, true}, {str, 0, false}}}).Draw(v, 5, func(v View, _, _ int) { v.Print(0, 0, st, str) })
 			(&Input{Text: str, Style: st}).Draw(v, true)

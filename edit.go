@@ -324,7 +324,7 @@ func (in *Input) masked(s string) string {
 		i += k
 	}
 	dot, size := utf8.DecodeRuneInString(in.dots)
-	if len(in.dots) < n*size || dot != in.Mask {
+	if size == 0 || len(in.dots) < n*size || dot != in.Mask {
 		in.dots = strings.Repeat(string(in.Mask), n)
 		_, size = utf8.DecodeRuneInString(in.dots)
 	}
@@ -441,8 +441,11 @@ func (in *Input) Handle(ev Event) bool {
 func (in *Input) change(text string, pos int) {
 	changed := text != in.Text
 	in.Text, in.Pos = text, pos
-	if changed && in.Check != nil {
-		in.Err = in.Check(text)
+	if changed {
+		in.choice = 0
+		if in.Check != nil {
+			in.Err = in.Check(text)
+		}
 	}
 }
 

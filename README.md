@@ -170,7 +170,9 @@ signals.
 
 Not included: Windows, inline (non-full-screen) mode, right-to-left text, and escape
 sequences in text (use styles). A terminal that draws an emoji sequence wider than two
-columns may show remains next to it until that part is redrawn.
+columns may show remains next to it until that part is redrawn. Right before a flag, an
+emoji may be shown without its colour or skin tone, since some terminals would mix up
+the two.
 
 ## For coding agents
 

@@ -212,7 +212,7 @@ func TestMarkdownBombs(t *testing.T) {
 }
 
 func TestAddressCannotHideItsEnd(t *testing.T) {
-	for _, blank := range []string{"&#10;", "&NewLine;", "&#9;", "&#13;", "&#32;", "&nbsp;", "\u00a0", "\u3000", "\u2003", "&#8232;", "\u2800"} {
+	for _, blank := range []string{"&#10;", "&NewLine;", "&#9;", "&#13;", "&#32;", "&nbsp;", "\u00a0", "\u3000", "\u2003", "&#8232;", "\u2800", "\u115f", "\U0001d159"} {
 		for _, address := range []string{"https://bank.com" + strings.Repeat(blank, 300) + "@evil.com/", "<https://bank.com" + strings.Repeat(blank, 300) + "@evil.com/>"} {
 			var m Markdown
 			s := NewScreen(40, 5)

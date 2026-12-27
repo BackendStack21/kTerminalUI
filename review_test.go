@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -402,11 +403,88 @@ func TestApart(t *testing.T) {
 	}
 }
 
+func TestEmojiAreOneCharacter(t *testing.T) {
+	for _, who := range []string{"🏃", "🚶", "🧎", "👩", "👨"} {
+		for _, tone := range []string{"", "🏽"} {
+			for _, sex := range []string{"", "\u200d♀\ufe0f", "\u200d♂\ufe0f"} {
+				g := who + tone + sex + "\u200d➡\ufe0f" // of Unicode 15.1
+				ta := TextArea{Text: "a" + g + "b", Pos: 1 + len(g)}
+				if ta.Handle(key(KeyBackspace)); ta.Text != "ab" {
+					t.Errorf("%+q leaves %+q", g, ta.Text)
+				}
+			}
+		}
+	}
+}
+
+func TestSuggestionAfterNoMatch(t *testing.T) {
+	in := Input{Suggest: []string{"alpha", "alto"}}
+	s := NewScreen(9, 1)
+	for _, k := range []Key{'a', 'l', KeyDown, 'x', KeyBackspace} {
+		in.Handle(key(k))
+		in.Draw(s.View(), true)
+	}
+	if got := in.Suggestion(); got != "alpha" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestMaskIsReplacementCharacter(t *testing.T) {
+	s := NewScreen(9, 1)
+	in := Input{Text: "abc", Pos: 3, Mask: utf8.RuneError}
+	if in.Draw(s.View(), true); s.String() != "���\n" || s.curX != 3 {
+		t.Errorf("%q, cursor at %d", s.String(), s.curX)
+	}
+}
+
+func TestMatchInsideOfCharacter(t *testing.T) {
+	for _, tt := range [][2]string{{"นักกีฬา", "นี"}, {"👨\u200d👩\u200d👧 x", "👩"}, {"🇦🇧 x", "🇧"}, {"👍🏽 x", "🏽x"}, {"e\u0301a", "\u0301a"}} {
+		a, b := NewScreen(12, 1), NewScreen(12, 1)
+		x := a.View().Print(0, 0, Style{}, tt[0])
+		y := b.View().PrintMatch(0, 0, Style{}, Style{Attr: Bold}, tt[0], tt[1])
+		if x != y || a.String() != b.String() {
+			t.Errorf("%q ends at %d, not %d: %q", tt[0], y, x, b.String())
+		}
+		if !slices.ContainsFunc(b.back, func(c cell) bool { return c.Attr == Bold }) {
+			t.Errorf("%q: no match is shown", tt[0])
+		}
+	}
+}
+
+func TestFilesDoNotLookAlike(t *testing.T) {
+	seen := map[string]string{}
+	for _, name := range []string{"a", "a\r", "a b", "a\nb", "a    b", "a  b"} {
+		s := NewScreen(20, 1)
+		s.View().Print(0, 0, Style{}, reveal(name)+"|")
+		if other, ok := seen[s.String()]; ok {
+			t.Errorf("%q looks like %q", name, other)
+		}
+		seen[s.String()] = name
+	}
+}
+
+func TestParentOfLink(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"real/sub", "work"} {
+		if err := os.MkdirAll(dir+"/"+d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(dir+"/real/f", nil, 0o644)
+	if err := os.Symlink("../real/sub", dir+"/work/link"); err != nil {
+		t.Fatal(err)
+	}
+	f := FilePicker{Dir: dir + "/work/link/.."}
+	if _, err := os.Lstat(f.Path()); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestNewMarksBeforeFlag(t *testing.T) {
 	s := NewScreen(10, 1)
 	e := newEmulator(t, 10, 1)
 	e.apart = true
-	for _, text := range []string{"x\u1ad0\u1ad0\u1ad0🇩🇪", "x\u1ad0🇩🇪", "é\u1ad0🇩🇪🇫🇷"} {
+	for _, text := range []string{"x\u0b55\u0b55\u0b55🇩🇪", "x\u0b55🇩🇪", "é\u0b55🇩🇪🇫🇷"} {
 		s.Clear()
 		s.View().Print(0, 0, Style{}, text)
 		e.write(string(s.Render(nil)))
@@ -415,8 +493,8 @@ func TestNewMarksBeforeFlag(t *testing.T) {
 		}
 	}
 	s.Clear()
-	s.View().Print(0, 0, Style{}, "é\u1ad0ab")
-	if out := string(s.Render(nil)); !strings.Contains(out, "é\u1ad0") || !strings.Contains(out, "ab") {
+	s.View().Print(0, 0, Style{}, "é\u0b55ab")
+	if out := string(s.Render(nil)); !strings.Contains(out, "é\u0b55") || !strings.Contains(out, "ab") {
 		t.Errorf("%+q", out)
 	}
 }

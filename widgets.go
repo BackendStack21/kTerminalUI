@@ -2,7 +2,6 @@ package ktui
 
 import (
 	"math"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -250,8 +249,8 @@ func (p *Pager) Pages() int { return max((p.total-1)/p.per()+1, 1) }
 func (p *Pager) Draw(v View) {
 	pages := p.Pages()
 	if pages > v.W {
-		x := v.Print(0, 0, Style{}, strconv.Itoa(p.Page+1))
-		v.Print(v.Print(x, 0, Style{Attr: Dim}, "/"), 0, Style{Attr: Dim}, strconv.Itoa(pages))
+		x := v.number(0, Style{}, p.Page+1)
+		v.number(v.Print(x, 0, Style{Attr: Dim}, "/"), Style{Attr: Dim}, pages)
 		return
 	}
 	for i := 0; i < pages; i++ {

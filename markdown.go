@@ -936,7 +936,13 @@ func visible(address string) string {
 	return b.String()
 }
 
-func hides(r rune) bool { return r != ' ' && unicode.IsSpace(r) || r == 0x2800 }
+func hides(r rune) bool {
+	switch r {
+	case 0x115f, 0x2800, 0x13441, 0x1d159: // they are no spaces, but look like that
+		return true
+	}
+	return r != ' ' && unicode.IsSpace(r)
+}
 
 // index returns where one of chars is in s, unless it is escaped.
 func index(s, chars string) int {

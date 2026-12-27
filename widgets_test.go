@@ -181,12 +181,19 @@ func TestNoAllocs(t *testing.T) {
 	out := make([]byte, 0, 1<<16)
 	i := 0
 	secret, long := Input{Mask: '•', Text: "secret"}, TextArea{Text: strings.Repeat("some 世界 text\n", 99), Numbers: true}
+	picker, files, pager := Picker{}, FilePicker{Dir: "testdata/fuzz"}, Pager{Page: 1234}
+	picker.Update(5000, func(i int) string { return "item 世界" })
+	picker.Filter.Set("im")
+	pager.Bounds(50000)
 	n := testing.AllocsPerRun(100, func() {
 		i++
 		s.Clear()
 		v := s.View()
 		in := v.CutLeft(60).Box(Rounded, Style{Fg: Red}, "title")
 		in.Text(Style{}, "some 世界 text to wrap e\u0301", 0)
+		picker.Draw(in.CutBottom(6), nil)
+		files.Draw(in.CutBottom(5))
+		pager.Draw(in.CutBottom(1))
 		secret.Draw(in.CutBottom(1), false)
 		long.Draw(in.CutBottom(9), true)
 		in.CutBottom(1).Gauge(Style{}, float64(i%10)/10)

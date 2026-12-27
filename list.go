@@ -218,10 +218,10 @@ func (p *Picker) Draw(v View, row func(v View, i int)) {
 		items = "items"
 	}
 	if p.Filter.Text != "" {
-		x = status.Print(0, 0, Style{Attr: Dim}, strconv.Itoa(len(p.hits)))
+		x = status.number(0, Style{Attr: Dim}, len(p.hits))
 		x = status.Print(x, 0, Style{Attr: Dim}, " of ")
 	}
-	x = status.Print(x, 0, Style{Attr: Dim}, strconv.Itoa(p.n))
+	x = status.number(x, Style{Attr: Dim}, p.n)
 	status.Print(x+1, 0, Style{Attr: Dim}, items)
 
 	p.List.Draw(v, p.matches(), func(v View, i int) {
@@ -235,6 +235,14 @@ func (p *Picker) Draw(v View, row func(v View, i int)) {
 			v.PrintMatch(0, 0, Style{}, Style{Attr: Underline | Bold}, p.text(i), p.Filter.Text)
 		}
 	})
+}
+
+// number prints n without an allocation, and returns where it ends.
+func (v View) number(x int, st Style, n int) int {
+	if n = max(n, 0); n > 9 {
+		x = v.number(x, st, n/10)
+	}
+	return v.Print(x, 0, st, "0123456789"[n%10:n%10+1])
 }
 
 // sync accounts for the program having changed the filter.
@@ -436,10 +444,15 @@ func (v View) PrintMatch(x, y int, st, matched Style, s, pattern string) int {
 		if i < done {
 			return
 		}
-		x = v.Print(x, y, st, s[done:i])
-		_, n, _ := next(s[i:])
-		x = v.Print(x, y, matched, s[i:i+n])
-		done = i + n
+		at := done
+		_, n, _ := next(s[at:])
+		for at+n <= i { // the match may be in the middle of a character
+			at += n
+			_, n, _ = next(s[at:])
+		}
+		x = v.Print(x, y, st, s[done:at])
+		x = v.Print(x, y, matched, s[at:at+n])
+		done = at + n
 	})
 	return v.Print(x, y, st, s[done:])
 }
@@ -453,8 +466,9 @@ type Node struct {
 }
 
 // Tree shows nodes that can be opened and closed. The cursor stays on its node when
-// others come and go, or on the one that it is hidden in. Drawing takes time in proportion to the number of nodes that
-// are not hidden in closed ones, even if they are out of sight.
+// others come and go, or on the one that it is hidden in. Drawing takes time in
+// proportion to the number of nodes that are not hidden in closed ones, even if they
+// are out of sight.
 type Tree struct {
 	List
 
@@ -636,10 +650,18 @@ type FilePicker struct {
 	Err    error // why the directory could not be read
 
 	List
-	entries []os.DirEntry
+	entries []file
+	title   string
 	loaded  bool
 	dir     string // what entries is about
 	hidden  bool
+}
+
+type file struct {
+	os.DirEntry
+	seen             bool // the rest is known, which is for what has been visible
+	dir              bool
+	name, size, date string
 }
 
 // Reload reads the directory again. The cursor stays on the same name.
@@ -649,15 +671,15 @@ func (f *FilePicker) Reload() {
 		name = f.entries[f.Cursor].Name()
 	}
 	f.loaded, f.dir, f.hidden = true, f.Dir, f.Hidden
-	dir := f.Dir
-	if dir == "" {
-		dir = "."
+	f.title = reveal(f.path(""))
+	all, err := os.ReadDir(filepath.Clean(f.Dir)) // as path sees it, if there is a .. after a link
+	f.entries, f.Err = nil, err
+	for _, e := range all {
+		if f.Hidden || e.Name()[0] != '.' {
+			f.entries = append(f.entries, file{DirEntry: e})
+		}
 	}
-	f.entries, f.Err = os.ReadDir(dir)
-	if !f.Hidden {
-		f.entries = slices.DeleteFunc(f.entries, func(e os.DirEntry) bool { return e.Name()[0] == '.' })
-	}
-	slices.SortStableFunc(f.entries, func(a, b os.DirEntry) int {
+	slices.SortStableFunc(f.entries, func(a, b file) int {
 		switch {
 		case a.IsDir() == b.IsDir():
 			return 0
@@ -692,32 +714,37 @@ func (f *FilePicker) load() {
 func (f *FilePicker) Draw(v View) {
 	f.load()
 	head := v.CutTop(1)
-	head.Print(0, 0, Style{Attr: Bold}, reveal(f.path("")))
+	head.Print(0, 0, Style{Attr: Bold}, f.title)
 	if f.Err != nil {
 		v.Text(Style{Fg: Red}, f.Err.Error(), 0)
 		return
 	}
 	f.List.Draw(v, len(f.entries), func(v View, i int) {
-		e := f.entries[i]
-		if info, err := e.Info(); err == nil && v.W > 40 {
-			v.CutRight(12).PrintRight(0, Style{Attr: Dim}, info.ModTime().Format("2006-01-02"))
-			size := v.CutRight(9)
-			if !e.IsDir() {
-				size.PrintRight(0, Style{Attr: Dim}, byteSize(info.Size()))
+		e := &f.entries[i]
+		if !e.seen {
+			e.seen, e.dir, e.name = true, f.isDir(i), reveal(e.Name())
+			if e.dir {
+				e.name += "/"
 			}
+			if info, err := e.Info(); err == nil {
+				e.date = info.ModTime().Format("2006-01-02")
+				if !e.IsDir() {
+					e.size = byteSize(info.Size())
+				}
+			}
+		}
+		if v.W > 40 && e.date != "" {
+			v.CutRight(12).PrintRight(0, Style{Attr: Dim}, e.date)
+			v.CutRight(9).PrintRight(0, Style{Attr: Dim}, e.size)
 		}
 		st := Style{}
 		switch {
-		case f.isDir(i):
+		case e.dir:
 			st.Attr = Bold
 		case !f.allowed(e.Name()):
 			st.Attr = Dim
 		}
-		name := reveal(e.Name())
-		if st.Attr == Bold {
-			name += "/"
-		}
-		v.PrintFit(0, 0, st, name)
+		v.PrintFit(0, 0, st, e.name)
 	})
 }
 
@@ -727,6 +754,7 @@ func reveal(name string) string {
 	last := rune(0) // that is visible
 	return strings.Map(func(r rune) rune {
 		switch {
+		case r < ' ':
 		case RuneWidth(r) > 0:
 			last = r
 			return r
@@ -768,7 +796,7 @@ func (f *FilePicker) isDir(i int) bool {
 
 func (f *FilePicker) allowed(name string) bool {
 	return !f.Dirs && (len(f.Ext) == 0 || slices.ContainsFunc(f.Ext, func(ext string) bool {
-		return strings.HasSuffix(strings.ToLower(name), strings.ToLower(ext))
+		return len(name) >= len(ext) && strings.EqualFold(name[len(name)-len(ext):], ext)
 	}))
 }
 
