@@ -235,12 +235,17 @@ func (e *emulator) sgr(p []int) {
 func (e *emulator) check(s *Screen) {
 	e.t.Helper()
 	ref := newEmulator(e.t, e.w, e.h)
-	bare := func(i int) bool { // for a flag after it, an emoji is drawn without what makes it wide
-		if c := s.back[i]; c.r >= clusterLo && i%e.w+2 < e.w && s.back[i+1].r == tail && s.flag(s.back[i+2].r) {
-			r, n := utf8.DecodeRuneInString(s.clusters[c.r-clusterLo])
-			return RuneWidth(r) == 1 && e.text[i] == s.clusters[c.r-clusterLo][:n]
+	bare := func(i int) bool { // for a flag after it, it is drawn without what may make it wide
+		c, next := s.back[i], i+1
+		if next%e.w > 0 && s.back[next].r == tail {
+			next++
 		}
-		return false
+		if c.r < clusterLo || next%e.w <= i%e.w || !s.flag(s.back[next].r) {
+			return false
+		}
+		g := s.clusters[c.r-clusterLo]
+		r, n := utf8.DecodeRuneInString(g)
+		return RuneWidth(r) == 1 && (next == i+2 || !flat(g)) && e.text[i] == g[:n]
 	}
 	for i, c := range s.back {
 		ref.fg, ref.bg, ref.attr = "", "", [10]bool{}

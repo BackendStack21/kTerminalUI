@@ -402,6 +402,25 @@ func TestApart(t *testing.T) {
 	}
 }
 
+func TestNewMarksBeforeFlag(t *testing.T) {
+	s := NewScreen(10, 1)
+	e := newEmulator(t, 10, 1)
+	e.apart = true
+	for _, text := range []string{"x\u1ad0\u1ad0\u1ad0🇩🇪", "x\u1ad0🇩🇪", "é\u1ad0🇩🇪🇫🇷"} {
+		s.Clear()
+		s.View().Print(0, 0, Style{}, text)
+		e.write(string(s.Render(nil)))
+		if e.text[1] != "🇩" { // where flags are not known either
+			t.Errorf("%+q became %+q", text, e.text)
+		}
+	}
+	s.Clear()
+	s.View().Print(0, 0, Style{}, "é\u1ad0ab")
+	if out := string(s.Render(nil)); !strings.Contains(out, "é\u1ad0") || !strings.Contains(out, "ab") {
+		t.Errorf("%+q", out)
+	}
+}
+
 func TestEmojiAfterFlagIsGone(t *testing.T) {
 	s := NewScreen(10, 1)
 	draw := func(text string) string {

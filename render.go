@@ -193,10 +193,16 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 				continue
 			}
 		}
-		if f[x].r >= clusterLo && x > 1 && s.flag(f[x].r) && b[x-1].r == tail && b[x-2].r >= clusterLo && f[x-2].r != unknown {
-			f[x-2].r = unknown // it may have been drawn without its tone, because of the flag
-			x -= 2
-			continue
+		if f[x].r >= clusterLo && x > 0 && s.flag(f[x].r) {
+			i := x - 1
+			if b[i].r == tail {
+				i--
+			}
+			if b[i].r >= clusterLo && f[i].r != unknown {
+				f[i].r = unknown // it may have been drawn without its marks, because of the flag
+				x = i
+				continue
+			}
 		}
 		out = s.move(out, x, y)
 		out = s.pen(out, c.Style)
@@ -241,8 +247,9 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 			g := s.clusters[c.r-clusterLo]
 			extra = max(apart(g)-n, 1)
 			r, first := utf8.DecodeRuneInString(g)
-			if x+n < s.drawn && n == 2 && RuneWidth(r) == 1 {
-				// What makes it wide would damage the flag after it in tmux 3.4.
+			if x+n < s.drawn && RuneWidth(r) == 1 && (n == 2 || !flat(g)) {
+				// What makes it wide would damage the flag after it in tmux 3.4,
+				// and so would marks where they are not known.
 				g = g[:first]
 			}
 			if x+n == len(b) && !pictographic(r) {

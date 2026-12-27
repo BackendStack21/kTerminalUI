@@ -1,6 +1,6 @@
 # ktui
 
-> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 6,029 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
+> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 6,036 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
 
 Install: `go get github.com/BackendStack21/kTerminalUI`
 
