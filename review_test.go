@@ -277,7 +277,7 @@ func TestManyClusters(t *testing.T) {
 
 func TestUnsettled(t *testing.T) {
 	// Terminals disagree on the width of these.
-	for _, r := range "\u0600\u06dd㇤㉈\uff9e\u302e" {
+	for _, r := range "\u0600\u06dd㇤㉈\uff9e\u302e\u3097" {
 		s := NewScreen(20, 1)
 		s.View().Print(0, 0, Style{}, "a"+string(r)+"b")
 		if out := string(s.Render(nil)); !strings.Contains(out, "a\x1b[") || !strings.Contains(out, "Hb") {
@@ -407,5 +407,41 @@ func TestPasteBufferIsReleased(t *testing.T) {
 	d.feed([]byte("b"))
 	if got := decode(d, true); cap(d.buf) > 1<<16 || !strings.Contains(got, "up") {
 		t.Errorf("%d bytes are kept, then %s", cap(d.buf), got)
+	}
+}
+
+// The buffers of a window that shrinks are used again when it grows, and in the
+// meantime clusters get other ids.
+func TestResizeWithClusters(t *testing.T) {
+	n := 0
+	s := NewScreen(100, 60)
+	frame := func() {
+		s.Clear()
+		for i := 0; i < s.W*s.H; i++ {
+			s.View().Print(i%s.W, i/s.W, Style{}, string([]rune{'a' + rune(n%26), 0x300 + rune(n/26%100), 0x300 + rune(n/2600)}))
+			n++
+		}
+		s.Render(nil)
+	}
+	for i := 0; i < 8; i++ {
+		frame()
+		s.Resize(80, 24)
+		for k := 0; k < i; k++ {
+			frame()
+		}
+		s.Resize(100, 60)
+	}
+}
+
+func TestRxvtAlt(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x1b\x1bOd": "ctrl+alt+left", "\x1b\x1b[d": "alt+shift+left", "\x1b\x1b[3^": "ctrl+alt+delete",
+		"\x1b\x1b[5$": "alt+shift+pgup", "\x1b\x1b[Z": "alt+shift+tab", "\x1b\x1b[1;3A": "esc alt+up",
+	} {
+		d := &decoder{}
+		d.feed([]byte(in))
+		if got := strings.Join(strings.Fields(decode(d, true)), " "); got != want {
+			t.Errorf("%q: got %s, want %s", in, got, want)
+		}
 	}
 }

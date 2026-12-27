@@ -150,6 +150,7 @@ func (s *Screen) Resize(w, h int) {
 	} else {
 		s.back, s.front = make([]cell, n), make([]cell, n)
 	}
+	clear(s.front) // it may hold cluster ids from before the table was cleaned up
 	s.Clear()
 	s.Repaint()
 }

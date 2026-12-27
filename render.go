@@ -251,6 +251,8 @@ func settled(r rune) bool {
 		return true
 	case r < 0x606, r == 0x6dd, r == 0x6de, r == 0x70f, r == 0x8e2, // Arabic and Syriac signs that enclose others
 		r >= 0x2ff0 && r < 0x3000, r >= 0x302a && r < 0x3030, r >= 0x31bb && r < 0x31f0, r >= 0x3248 && r < 0x3250,
+		r == 0x2e9a, r >= 0x2ef4 && r < 0x2f00, r >= 0x2fd6 && r < 0x2ff0, r == 0x3097, r == 0x3098,
+		r >= 0x3100 && r < 0x3105, r == 0x3130, r == 0x318f, r == 0x321f, // not assigned
 		r == 0xff9e, r == 0xff9f: // halfwidth voicing marks
 		return false
 	}

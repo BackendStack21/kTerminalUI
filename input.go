@@ -256,7 +256,8 @@ func parseEsc(b []byte, final bool) (Event, int) {
 		if n == 0 && !final {
 			return Event{}, 0
 		}
-		if ev.Kind != EventKey || ev.Key&mods != 0 {
+		// Those with parameters for modifiers would say it there; those of rxvt have none.
+		if ev.Kind != EventKey || ev.Key&Alt != 0 || ev.Key&mods != 0 && bytes.IndexByte(b[:n+1], ';') >= 0 {
 			return press(KeyEsc), 1
 		}
 		ev.Key |= Alt
