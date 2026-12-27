@@ -2,6 +2,7 @@ package ktui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,14 +229,21 @@ func FuzzMarkdownContract(f *testing.F) {
 			t.Fatalf("%d bytes became %d", len(text), len(shown))
 		}
 
-		// The text is the same whatever the width.
+		// The text is the same whatever the width, but wrapped cells are side by side,
+		// so in a table only the characters are.
 		content := func(s string) string {
-			return strings.Map(func(r rune) rune {
+			s = strings.Map(func(r rune) rune {
 				if strings.ContainsRune(" \n─│┼", r) {
 					return -1
 				}
 				return r
 			}, s)
+			if strings.Contains(text, "|") {
+				all := []rune(s)
+				slices.Sort(all)
+				s = string(all)
+			}
+			return s
 		}
 		again := Markdown{Code: code}
 		again.Draw(NewScreen(200, 9).View(), text)
