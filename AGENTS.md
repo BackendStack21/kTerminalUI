@@ -11,7 +11,7 @@ useful it is otherwise.
 1. **No dependencies.** `go.mod` has no `require`, there is no cgo and no `go.sum`. That
    goes for tests, too. `bench/` is a module of its own, because it needs the libraries
    that it compares with. CI checks this.
-2. **Small enough to read.** Some 5,800 lines without tests. Before adding code, look for
+2. **Small enough to read.** Some 6,100 lines without tests. Before adding code, look for
    what can be removed or done by the caller. An option has to earn its place.
 3. **Any string is safe to print.** Text is untrusted: no control character, no mark that
    changes its direction, and no width that the terminal sees differently may damage the

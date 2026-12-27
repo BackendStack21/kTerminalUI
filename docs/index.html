@@ -260,7 +260,7 @@ footer { margin-top: 6rem; padding: 2rem max(1.5rem, (100vw - 75rem) / 2) 4rem; 
 <section class="hero" id="top">
   <div class="top">
     <div class="pitch">
-      <h1><span>Terminal UI for Go.</span> <span>Zero dependencies.</span> <span>6,079 lines to read.</span> <span>67 µs a frame.</span></h1>
+      <h1><span>Terminal UI for Go.</span> <span>Zero dependencies.</span> <span>6,079 lines to read.</span> <span>74 µs a frame.</span></h1>
       <p class="lead">ktui is a TUI library: sixteen components for full-screen programs on Linux and macOS.</p>
       <div class="cmd"><code>go get github.com/<wbr>BackendStack21/<wbr>kTerminalUI</code><button type="button" data-copy="go get github.com/BackendStack21/kTerminalUI" hidden>Copy</button></div>
     </div>
@@ -280,7 +280,7 @@ footer { margin-top: 6rem; padding: 2rem max(1.5rem, (100vw - 75rem) / 2) 4rem; 
     <div>
       <h2>Fast enough to redraw it all</h2>
       <p>Every frame is drawn from scratch, and ktui allocates no memory for it. <a href="#numbers">Time to draw 120 by 40 cells</a> when everything on them changes:</p>
-      <dl class="bars"><div><dt>ktui</dt><dd><i style="width:5.6%"></i><span>67 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:100.0%"></i><span>1,188 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:97.6%"></i><span>1,159 µs</span></dd></div></dl>
+      <dl class="bars"><div><dt>ktui</dt><dd><i style="width:6.3%"></i><span>74 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:100.0%"></i><span>1,167 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:95.5%"></i><span>1,115 µs</span></dd></div></dl>
     </div>
   </div>
   <figure class="map">
@@ -333,23 +333,23 @@ footer { margin-top: 6rem; padding: 2rem max(1.5rem, (100vw - 75rem) / 2) 4rem; 
 
 <section id="numbers">
   <h2>Numbers</h2>
-  <p class="lead">A 120x40 frame of 480 coloured fields, redrawn from scratch each time, on a 2.1 GHz Xeon with Go 1.27. Times are the fastest of fourteen runs, since other programs slowed down some of them by half; the rest does not vary.</p>
-  <div class="scenes"><div><h3>One number changes</h3><dl class="bars"><div><dt>ktui</dt><dd><i style="width:1.0%"></i><span>17 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:8.9%"></i><span>158 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:8.4%"></i><span>149 µs</span></dd></div></dl></div><div><h3>Every row moves up</h3><dl class="bars"><div><dt>ktui</dt><dd><i style="width:1.2%"></i><span>22 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:65.0%"></i><span>1,151 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:35.9%"></i><span>635 µs</span></dd></div></dl></div><div><h3>Everything changes</h3><dl class="bars"><div><dt>ktui</dt><dd><i style="width:3.8%"></i><span>67 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:67.1%"></i><span>1,188 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:65.5%"></i><span>1,159 µs</span></dd></div></dl></div><div><h3>The same with non-ASCII text</h3><dl class="bars"><div><dt>ktui</dt><dd><i style="width:11.8%"></i><span>208 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:77.1%"></i><span>1,364 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:100.0%"></i><span>1,770 µs</span></dd></div></dl></div></div>
+  <p class="lead">A 120x40 frame of 480 coloured fields, redrawn from scratch each time, on a 2.1 GHz Xeon with Go 1.27. Times are the fastest of fourteen runs, since other programs slowed down some of them by half. The rest hardly varies, other than what Bubble Tea sends when rows move, by a few percent.</p>
+  <div class="scenes"><div><h3>One number changes</h3><dl class="bars"><div><dt>ktui</dt><dd><i style="width:0.9%"></i><span>16 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:8.6%"></i><span>156 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:7.7%"></i><span>139 µs</span></dd></div></dl></div><div><h3>Every row moves up</h3><dl class="bars"><div><dt>ktui</dt><dd><i style="width:1.2%"></i><span>22 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:63.1%"></i><span>1,142 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:32.7%"></i><span>592 µs</span></dd></div></dl></div><div><h3>Everything changes</h3><dl class="bars"><div><dt>ktui</dt><dd><i style="width:4.1%"></i><span>74 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:64.5%"></i><span>1,167 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:61.6%"></i><span>1,115 µs</span></dd></div></dl></div><div><h3>The same with non-ASCII text</h3><dl class="bars"><div><dt>ktui</dt><dd><i style="width:12.5%"></i><span>227 µs</span></dd></div><div><dt>tcell 3.6</dt><dd><i style="width:81.4%"></i><span>1,473 µs</span></dd></div><div><dt>Bubble Tea 2.4</dt><dd><i style="width:100.0%"></i><span>1,809 µs</span></dd></div></dl></div></div>
   <div class="wide"><table class="results"><thead><tr><td></td><th scope="col">ktui</th><th scope="col">tcell 3.6</th><th scope="col">Bubble Tea 2.4</th></tr></thead>
   <tbody><tr><th scope="rowgroup" colspan="4">Time</th></tr>
-  <tr><th scope="row">One number changes</th><td class="best">17 µs</td><td>158 µs</td><td>149 µs</td></tr>
-  <tr><th scope="row">Every row moves up</th><td class="best">22 µs</td><td>1,151 µs</td><td>635 µs</td></tr>
-  <tr><th scope="row">Everything changes</th><td class="best">67 µs</td><td>1,188 µs</td><td>1,159 µs</td></tr>
-  <tr><th scope="row">The same with non-ASCII text</th><td class="best">208 µs</td><td>1,364 µs</td><td>1,770 µs</td></tr>
+  <tr><th scope="row">One number changes</th><td class="best">16 µs</td><td>156 µs</td><td>139 µs</td></tr>
+  <tr><th scope="row">Every row moves up</th><td class="best">22 µs</td><td>1,142 µs</td><td>592 µs</td></tr>
+  <tr><th scope="row">Everything changes</th><td class="best">74 µs</td><td>1,167 µs</td><td>1,115 µs</td></tr>
+  <tr><th scope="row">The same with non-ASCII text</th><td class="best">227 µs</td><td>1,473 µs</td><td>1,809 µs</td></tr>
   </tbody><tbody><tr><th scope="rowgroup" colspan="4">Allocations</th></tr>
   <tr><th scope="row">One number changes</th><td class="best">0</td><td>14</td><td>1,099</td></tr>
   <tr><th scope="row">Everything changes</th><td class="best">0</td><td>19,810</td><td>7,453</td></tr>
   </tbody><tbody><tr><th scope="rowgroup" colspan="4">Bytes sent</th></tr>
   <tr><th scope="row">One number changes</th><td class="best">25</td><td>77</td><td>28</td></tr>
-  <tr><th scope="row">Every row moves up</th><td>665</td><td>15,917</td><td class="best">658</td></tr>
-  <tr><th scope="row">The same below two rows of statistics</th><td>711</td><td>15,165</td><td>712</td></tr>
-  <tr><th scope="row">Everything changes</th><td class="best">14,226</td><td>15,909</td><td>14,393</td></tr>
-  </tbody><tbody><tr><th scope="row"><b>Hello world</b>, stripped</th><td class="best">1.5 MB</td><td>2.9 MB</td><td>4.2 MB</td></tr>
+  <tr><th scope="row">Every row moves up</th><td>665</td><td>15,917</td><td class="best">643</td></tr>
+  <tr><th scope="row">The same below two rows of statistics</th><td>710</td><td>15,165</td><td class="best">703</td></tr>
+  <tr><th scope="row">Everything changes</th><td class="best">14,226</td><td>15,909</td><td>14,392</td></tr>
+  </tbody><tbody><tr><th scope="row"><b>Hello world</b>, stripped</th><td class="best">1.6 MB</td><td>3.0 MB</td><td>4.2 MB</td></tr>
   </tbody><tbody><tr><th scope="row"><b>Modules</b> pulled in</th><td class="best">0</td><td>8</td><td>17</td></tr>
   </tbody></table></div>
   <p>Bubble Tea is measured at its renderer, fed with hand-written escape sequences. Both of the others do things that ktui does not, such as running on Windows. Repeat it with <code>cd bench &amp;&amp; go test -bench .</code></p>

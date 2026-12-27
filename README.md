@@ -115,21 +115,22 @@ and `t.Suspend()` does what Ctrl+Z should.
 
 A 120x40 frame of 480 coloured fields, redrawn from scratch each time, on a 2.1 GHz
 Xeon with Go 1.27. Times are the fastest of fourteen runs, since other programs slowed
-down some of them by half; the rest does not vary.
+down some of them by half. The rest hardly varies, other than what Bubble Tea sends when
+rows move, by a few percent.
 
 | | kTerminalUI | tcell 3.6 | Bubble Tea 2.4 |
 |---|--:|--:|--:|
-| **time** when one number changes | **17 µs** | 158 µs | 149 µs |
-| when every row moves up | **22 µs** | 1151 µs | 635 µs |
-| when everything changes | **67 µs** | 1188 µs | 1159 µs |
-| the same with non-ASCII text | **208 µs** | 1364 µs | 1770 µs |
+| **time** when one number changes | **16 µs** | 156 µs | 139 µs |
+| when every row moves up | **22 µs** | 1142 µs | 592 µs |
+| when everything changes | **74 µs** | 1167 µs | 1115 µs |
+| the same with non-ASCII text | **227 µs** | 1473 µs | 1809 µs |
 | **allocations** when one number changes | **0** | 14 | 1099 |
 | when everything changes | **0** | 19810 | 7453 |
 | **bytes sent** when one number changes | **25** | 77 | 28 |
-| when every row moves up | 665 | 15917 | **658** |
-| the same below two rows of statistics | 711 | 15165 | 712 |
-| when everything changes | **14226** | 15909 | 14393 |
-| **hello world**, stripped | **1.5 MB** | 2.9 MB | 4.2 MB |
+| when every row moves up | 665 | 15917 | **643** |
+| the same below two rows of statistics | 710 | 15165 | **703** |
+| when everything changes | **14226** | 15909 | 14392 |
+| **hello world**, stripped | **1.6 MB** | 3.0 MB | 4.2 MB |
 | **modules** pulled in | **0** | 8 | 17 |
 
 An empty Go program is 1.2 MB. Bubble Tea is measured at its renderer, fed with
