@@ -119,6 +119,7 @@ Ask first whether a function on a `View` would do. If it has to be one:
 Then add it to all of these. Tests fail for some of them if you forget:
 
 - [ ] `FuzzWidgets` and `FuzzWidgetContract`, and a model in `model_test.go` if it has a cursor
+- [ ] the list of targets in `.github/workflows`, if it has a fuzz target of its own that is not a `FuzzModel...`
 - [ ] a tab in `examples/gallery`
 - [ ] the list of widgets in `README.md`
 - [ ] a demo in `internal/site/demos.go`, which is its preview and its example code
