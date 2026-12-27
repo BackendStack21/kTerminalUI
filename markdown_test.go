@@ -66,6 +66,8 @@ func TestMarkdown(t *testing.T) {
 		{"not addresses", 60, "a <**b** c f<T:Clone>(x) <@user> <!--a:b--> <a@b.c> <a@> <1a:b>", []string{"a <b{b} c f<T:Clone>(x) <@user> <!--a:b--> u{a@b.c} <a@> <1a:b>"}},
 		{"titles", 60, "[a](b (t)) [c](d 't') [e](f (g(h))", []string{"u{a}d{ (b)} u{c}d{ (d)} [e](f (g(h))"}},
 		{"indented after a table", 20, "a|b\n-|-\n    ```\n    # x\n\n**y**", []string{"b{a}  d{ │ }b{b}", "d{────┼──}", "```", "# x", "", "b{y}"}},
+		{"empty items end", 20, "+ + \n\n    a", []string{"• • ", "  ", "  a"}},
+		{"backslashes at the end", 20, "a\\\\\\\nb", []string{"a\\", "b"}},
 		{"runs of blanks", 12, "a" + strings.Repeat(" ", 99) + "b  c `d  e" + strings.Repeat(" ", 99) + "f`", []string{"a           ", "b  c c{d  e   }", "c{f}"}},
 		{"blanks in cells", 20, "a|b\n-|-\nc" + strings.Repeat(" ", 99) + "d|e", []string{"b{a}               d{ │ }b{b}", "d{─────────────────┼──}", "c               d{ │ }e", "d               d{ │ }"}},
 		{"escaped addresses", 100, `[wiki](https://en.wikipedia.org/wiki/Go_\(game\)) [a](b\)c) [http://a/?b&amp;c](http://a/?b&amp;c) [c](d "t\"u") [e](<f\>g>) [h](i (t\)u)) [j](k\l\\)`, []string{"u{wiki}d{ (https://en.wikipedia.org/wiki/Go_(game))} u{a}d{ (b)c)} u{http://a/?b&c} u{c}d{ (d)} u{e}d{ (f>g)} u{h}d{ (i)} u{j}d{ (k\\l\\)}"}},

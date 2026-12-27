@@ -20,6 +20,7 @@ import (
 
 var (
 	commonTab   = regexp.MustCompile(`(?m)^\t*(([-+]|\d\.)\t)?`)
+	emptyItem   = regexp.MustCompile(`([-+]|\d\.)[ \t]*\n[ \t]*\n[ \t]`)
 	markdownTag = regexp.MustCompile(`(?s)<[^>]*>`)
 	sequence    = regexp.MustCompile(`\x1b\[([?0-9;]*)([a-zA-Z])`)
 	attribute   = regexp.MustCompile(`(href|alt|src|start)="([^"]*)"`)
@@ -208,9 +209,10 @@ func TestMarkdown(t *testing.T) {
 			a, b := shownBy(s), meant(t, s)
 			return a, b, a != b
 		}
-		if s := strings.Join(doc, ""); strings.Contains(s, "![") || strings.Contains(s, "|- ") || strings.Contains(s, "\t") && strings.Contains(s, "\n\n") || strings.Contains(commonTab.ReplaceAllString(s, ""), "\t") {
+		if s := strings.Join(doc, ""); strings.Contains(s, "![") || strings.Contains(s, "|- ") || emptyItem.MatchString(s) || strings.Contains(s, "\\\\\\\n") || strings.Contains(s, "\t") && strings.Contains(s, "\n\n") || strings.Contains(commonTab.ReplaceAllString(s, ""), "\t") {
 			// Goldmark does not show images, nor does it agree with the specification
-			// about lazy tables, and tabs elsewhere than here.
+			// about lazy tables, what follows an empty item and a blank line, three
+			// backslashes at the end of a line, and tabs elsewhere than here.
 			continue
 		}
 		if _, _, d := differ(doc); !d {
