@@ -548,14 +548,8 @@ func checkEditor(t *testing.T, text string, pos, limit, before int) int {
 	if !utf8.ValidString(text) {
 		t.Fatalf("invalid %q", text)
 	}
-	if pos >= 0 {
-		for at := 0; at != pos; {
-			if at > pos || at == len(text) {
-				t.Fatalf("cursor at %d inside of a character of %q", pos, text)
-			}
-			_, n, _ := next(text[at:])
-			at += n
-		}
+	if pos >= 0 && pos != floor(text, pos) {
+		t.Fatalf("cursor at %d inside of a character of %q", pos, text)
 	}
 	return n
 }

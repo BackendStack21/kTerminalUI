@@ -116,12 +116,15 @@ func (p *pty) typed(s string) {
 	}
 }
 
-// expect waits until the program has written s.
-func (p *pty) expect(s string) {
+// expect waits until the program has written s, or what it wrote turns into s.
+func (p *pty) expect(s string, view ...func(out []byte) string) {
 	p.t.Helper()
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		p.mu.Lock()
 		found := bytes.Contains(p.out.Bytes(), []byte(s))
+		if view != nil {
+			found = view[0](p.out.Bytes()) == s
+		}
 		p.mu.Unlock()
 		if found {
 			return

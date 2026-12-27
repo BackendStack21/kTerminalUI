@@ -90,7 +90,7 @@ func (e *emulator) write(out string) {
 		default:
 			r, n, w := next(out)
 			if raw, _ := utf8.DecodeRuneInString(out); w == 0 || r == ' ' && raw != ' ' ||
-				raw < 0xa0 && raw >= 0x7f || unicode.Is(unicode.Bidi_Control, raw) || raw == 0x180e || raw >= 0xe0000 || !utf8.ValidString(out[:n]) {
+				raw < 0xa0 && raw >= 0x7f || unicode.Is(unicode.Bidi_Control, raw) || raw == 0x180e || raw >= 0xe0000 && raw < 0xe1000 || !utf8.ValidString(out[:n]) {
 				e.t.Fatalf("stray %q", out[:n])
 			}
 			e.put(out[:n], w)

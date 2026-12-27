@@ -27,12 +27,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [FuzzScreen, FuzzPrint, FuzzWidgets, FuzzDecoder, FuzzWrap, FuzzTextArea, FuzzFuzzy, FuzzViewContract, FuzzWidgetContract, FuzzTextContract, FuzzKeyContract]
+        target: [FuzzTermContract, FuzzScreen, FuzzPrint, FuzzWidgets, FuzzDecoder, FuzzWrap, FuzzTextArea, FuzzFuzzy, FuzzViewContract, FuzzWidgetContract, FuzzTextContract, FuzzKeyContract]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: {go-version: stable, cache: false}
-      - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s .
+      - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s -fuzzminimizetime 100x .
 
   interop:
     runs-on: ubuntu-latest

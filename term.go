@@ -254,7 +254,7 @@ func (t *Term) release() {
 }
 
 // Pause gives the terminal back while fn runs, for example to start an editor.
-// Input that was not read is lost.
+// Input that was not read yet may be lost.
 func (t *Term) Pause(fn func()) error {
 	t.setPaused(true)
 	defer t.setPaused(false)
