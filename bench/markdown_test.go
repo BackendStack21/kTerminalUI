@@ -18,6 +18,7 @@ import (
 )
 
 var (
+	commonTab   = regexp.MustCompile(`(?m)^\t*(([-+]|\d\.)\t)?`)
 	markdownTag = regexp.MustCompile(`(?s)<[^>]*>`)
 	sequence    = regexp.MustCompile(`\x1b\[([?0-9;]*)([a-zA-Z])`)
 	attribute   = regexp.MustCompile(`(href|alt|src|start)="([^"]*)"`)
@@ -164,18 +165,19 @@ func meant(t *testing.T, source string) string {
 	return b.String()
 }
 
-// TestMarkdown compares with goldmark what random texts mean.
+// TestMarkdown compares with goldmark what random texts mean. N=50000 has it try that
+// many new ones.
 func TestMarkdown(t *testing.T) {
-	parts := []string{"a", "b", "c", "a", "b", " ", " ", "\n", "\n", "\n\n", "*", "**", "_", "__", "~~", "`", "``", "[", "](u)", "](v \"t\")", "]",
-		"- ", "+ ", "1. ", "7. ", "> ", "# ", "## ", "  ", "    ", "|", "\n\n|a|b|\n|-|-|\n|c\n\n", "\n```\n", "\\", "\n---\n", "\n===\n", "&amp;", "&", "<http://x>", ".", "(", ")", "!", "é", "漢"}
+	parts := []string{"a", "b", "c", "a\n", "b", "\t", " ", " ", "\n", "\n", "\n\n", "*", "**", "_", "__", "~~", "`", "``", "[", "](u)", "](v \"t\")", "]",
+		"- ", "+ ", "1. ", "7. ", "1. a\n", "1.\t", "-\t", "<é", ">", "<xy:c>", "<x:c>", "<a@b>", "(c)", "> ", "# ", "## ", "  ", "    ", "|", "\n\n|a|b|\n|-|-|\n|c\n\n", "\n```\n", "\\", "\n---\n", "\n===\n", "&amp;", "&", "<http://x>", ".", "(", ")", "!", "é", "漢"}
+	n, _ := strconv.Atoi(os.Getenv("N"))
 	seed := time.Now().UnixNano()
 	if s, err := strconv.ParseInt(os.Getenv("SEED"), 10, 64); err == nil {
 		seed = s
 	}
 	rnd := rand.New(rand.NewSource(seed))
-	n, _ := strconv.Atoi(os.Getenv("N"))
 	bad := 0
-	for i := 0; i < max(n, 1000); i++ {
+	for i := 0; i < max(n, 3000); i++ {
 		doc := make([]string, 1+rnd.Intn(14))
 		for k := range doc {
 			doc[k] = parts[rnd.Intn(len(parts))]
@@ -185,8 +187,10 @@ func TestMarkdown(t *testing.T) {
 			a, b := shownBy(s), meant(t, s)
 			return a, b, a != b
 		}
-		if s := strings.Join(doc, ""); strings.Contains(s, "![") || strings.Contains(s, "|- ") {
-			continue // goldmark does not show images, nor agree with the specification about lazy tables
+		if s := strings.Join(doc, ""); strings.Contains(s, "![") || strings.Contains(s, "|- ") || strings.Contains(s, "\t") && strings.Contains(s, "\n\n") || strings.Contains(commonTab.ReplaceAllString(s, ""), "\t") {
+			// Goldmark does not show images, nor does it agree with the specification
+			// about lazy tables, and tabs elsewhere than here.
+			continue
 		}
 		if _, _, d := differ(doc); !d {
 			continue

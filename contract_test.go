@@ -245,7 +245,7 @@ func FuzzWidgetContract(f *testing.F) {
 		v := s.View()
 		draw := func() bool { s.Clear(); return tp.byte()&3 != 0 }
 
-		switch tp.byte() % 8 {
+		switch tp.byte() % 9 {
 		case 0:
 			var l List
 			l.Height = tp.byte() % 3
@@ -491,6 +491,43 @@ func FuzzWidgetContract(f *testing.F) {
 				p.Draw(v)
 				handle(&p, p.Handle, event())
 			})
+		case 7:
+			text := ""
+			m := Markdown{Viewport: Viewport{Follow: tp.byte()&1 == 0}}
+			steps(func() {
+				atEnd := m.AtEnd()
+				if n := tp.byte(); n < 200 {
+					text += markdownBombs[n%len(markdownBombs)] + str()
+				} else {
+					text = text[:floor(text, len(text)/2)]
+				}
+				v := v.Sub(0, 0, v.W-tp.byte()%3, v.H)
+				s.Clear()
+				m.Draw(v, text)
+				if m.Follow && atEnd && !m.AtEnd() {
+					t.Fatalf("does not follow %q", text)
+				}
+				if n := m.Lines(); m.Top < 0 || m.Top > max(n-v.H, 0) {
+					t.Fatalf("line %d of %d", m.Top, n)
+				}
+				var fresh Markdown // it does not matter what was shown before
+				if fresh.Draw(NewScreen(v.W, v.H).View(), text); fresh.Shown() != m.Shown() || !slices.Equal(fresh.spans, m.spans) {
+					t.Fatalf("%q is\n%q, but at first\n%q", text, m.Shown(), fresh.Shown())
+				}
+				if shown := m.Shown(); tp.byte() < 40 && shown != "" && v.H > 0 {
+					at := floor(shown, tp.byte()%len(shown))
+					m.Highlight([][]int{{at, at + 1}})
+					m.Draw(v, text)
+					if l := m.lines.find(at); l < m.Top || l >= m.Top+v.H {
+						t.Fatalf("highlight in line %d, showing from %d", l, m.Top)
+					}
+				}
+				ev := event()
+				handle(&m, m.Handle, ev)
+				if ev.Key == KeyEnd && !m.AtEnd() || ev.Key == KeyHome && m.Top != 0 {
+					t.Fatalf("%v goes to %d of %d", ev.Key, m.Top, m.Lines())
+				}
+			})
 		default:
 			b := Bind(str(), tp.event().Key, tp.event().Key)
 			ev := tp.event()
@@ -541,6 +578,8 @@ func strip(widget any) any {
 		return []any{w.List, w.Filter.Text, w.Filter.Pos, w.Typing, w.Index()}
 	case *Viewport:
 		return []any{w.Top, w.Left, w.mark}
+	case *Markdown:
+		return strip(&w.Viewport)
 	case *Tree:
 		return []any{w.Current()}
 	}

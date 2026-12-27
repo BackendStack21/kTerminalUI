@@ -348,13 +348,13 @@ func (v View) overprint(x int, text string, l span, n int, part func(i int) (fro
 	at := l.start
 	for i := 0; i < n; i++ {
 		from, to, st := part(i)
-		if from >= l.end {
+		if from >= l.end || x >= v.W {
 			break
 		}
 		if to = min(to, l.end); to <= max(from, at) {
 			continue
 		}
-		for at < to {
+		for at < to && x < v.W {
 			_, k, w := next(text[at:l.end])
 			if at+k > from {
 				v.Print(x, 0, st, text[at:at+k])

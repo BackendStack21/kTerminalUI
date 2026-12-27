@@ -29,4 +29,7 @@
 // Everything is drawn through a [View], a clipped rectangle of the screen. All
 // drawing and event handling happens on one goroutine; others hand it their
 // results with [Term.Post].
+//
+// The zero values of components are ready to use. Do not copy one that has been
+// drawn: both would use the same memory.
 package ktui

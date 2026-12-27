@@ -402,6 +402,22 @@ func TestApart(t *testing.T) {
 	}
 }
 
+func TestEmojiAfterFlagIsGone(t *testing.T) {
+	s := NewScreen(10, 1)
+	draw := func(text string) string {
+		s.Clear()
+		s.View().Print(0, 0, Style{}, text)
+		return string(s.Render(nil))
+	}
+	draw("☝🏽🇩🇪")
+	if out := draw("☝🏽ab"); !strings.Contains(out, "☝🏽") || !strings.Contains(out, "ab") {
+		t.Errorf("%+q", out)
+	}
+	if out := draw("☝🏽ab"); strings.Contains(out, "☝") {
+		t.Errorf("drawn again: %+q", out)
+	}
+}
+
 func TestPasteBufferIsReleased(t *testing.T) {
 	d := &decoder{}
 	d.feed([]byte("\x1b[200~" + strings.Repeat("x", 1<<20) + pasteEnd + "\x1b[A"))

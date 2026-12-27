@@ -1,6 +1,6 @@
 # ktui
 
-> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 5,870 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
+> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 5,936 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
 
 Install: `go get github.com/BackendStack21/kTerminalUI`
 
@@ -331,7 +331,7 @@ handle := doc.Handle
 
 Markdown shows a text that is written in Markdown. It scrolls, follows a text that grows and marks parts of it like the Viewport it is made of, whose Wrap, Numbers, Style and Spans it sets itself. Lines of code and tables that are too wide for the view can be scrolled to the right.
 
-It knows headings, lists, quotes, code, rules, tables, links, emphasis and strikethrough. Blank lines separate blocks only where the source has some. What it does not know, such as HTML and references to links, is shown as it was written. The address of a link is shown after its text, unless they are the same or it leads to a heading. Left out are the titles of links, the languages of blocks of code, and the addresses of images that have a description.
+It knows headings, lists, quotes, code, rules, tables, links, emphasis and strikethrough. Blank lines separate blocks only where the source has some. What it does not know, such as HTML and references to links, is text like any other. The address of a link is shown after its text, unless they are the same or it leads to a heading. Left out are the titles of links, the languages of blocks of code, and the addresses of images that have a description.
 
 ```go
 type Markdown struct {

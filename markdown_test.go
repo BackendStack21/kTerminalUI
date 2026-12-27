@@ -58,6 +58,14 @@ func TestMarkdown(t *testing.T) {
 		{"wrapping", 10, "aaa *bbb ccc* ddd", []string{"aaa i{bbb}", "i{ccc} ddd"}},
 		{"list", 12, "- a\n- bbbb cccc dddd\n  - e\n\n    f\n+ g", []string{"• a", "• bbbb cccc", "  dddd", "  • e", "    ", "    f", "• g"}},
 		{"numbers", 20, "3. a\n3. b\n   1) c\n1. d\n\ne\n\n8. f", []string{"3. a", "4. b", "   1) c", "5. d", "", "e", "", "8. f"}},
+		{"numbers begin again", 20, "4. a\n\ntext\n1. b\n\n7.\n===\n1. c", []string{"4. a", "", "text", "1. b", "", "2. ", "===", "1. c"}},
+		{"numbers after others", 20, "1. a\n2. b\n\nNext:\n1. c\n2. d\n```\n```\n5. e", []string{"1. a", "2. b", "", "Next:", "1. c", "2. d", "5. e"}},
+		{"numbers after a table", 20, "1. a\n\nb|c\n-|-\nd|e\n1. f", []string{"1. a", "", "b{b}d{ │ }b{c}", "d{──┼──}", "dd{ │ }e", "1. f"}},
+		{"tabs", 20, "-\tone\n\t-\ttwo\n1.\ta\n\n\tb\n\n\t```\n\tx\n\t```", []string{"• one", "  • two", "1. a", "   ", "   b", "   ", "     c{x}"}},
+		{"addresses that show", 60, "[`a.md`](a.md) [http://a/*b*](http://a/*b*) [** **](c) [`d`e](de) [f]()", []string{"uc{a.md} u{http://a/}iu{b}d{ (http://a/*b*)} u{** **}d{ (c)} uc{d}u{e} u{f}"}},
+		{"not addresses", 60, "a <**b** c f<T:Clone>(x) <@user> <!--a:b--> <a@b.c> <a@> <1a:b>", []string{"a <b{b} c f<T:Clone>(x) <@user> <!--a:b--> u{a@b.c} <a@> <1a:b>"}},
+		{"titles", 60, "[a](b (t)) [c](d 't') [e](f (g(h))", []string{"u{a}d{ (b)} u{c}d{ (d)} [e](f (g(h))"}},
+		{"indented after a table", 20, "a|b\n-|-\n    ```\n    # x\n\n**y**", []string{"b{a}  d{ │ }b{b}", "d{────┼──}", "```", "# x", "", "b{y}"}},
 		{"empty items", 20, "-\n- a\n-\n\n  b", []string{"• ", "• a", "• ", "", "b"}},
 		{"not a list", 20, "a\n2. b\n-c", []string{"a 2. b -c"}},
 		{"quote", 12, "> a\nb\n>\n> > c dddd eeee\n\n> f", []string{"d{│ }a b", "d{│ }", "d{│ │ }c dddd", "d{│ │ }eeee", "", "d{│ }f"}},
@@ -68,6 +76,7 @@ func TestMarkdown(t *testing.T) {
 		{"narrow table", 24, "a|b\n-|-\none two three four|five six seven eight nine\n", []string{"b{a}         d{ │ }b{b}", "d{───────────┼───────────}", "one two   d{ │ }five six", "three fourd{ │ }seven", "          d{ │ }eight nine"}},
 		{"table after a list", 20, "- a\nb|c\n-|-\nd|e\n- f", []string{"• a", "b{b}d{ │ }b{c}", "d{──┼──}", "dd{ │ }e", "• f"}},
 		{"not a table", 40, "a|b\n-\n\nc|d\n-|-|-\n", []string{"b{a|b}", "", "c|d -|-|-"}},
+		{"not a fence", 40, "- a\n```b```\nc", []string{"• a c{b} c"}},
 		{"html", 40, "<b>a</b> <!-- c -->", []string{"<b>a</b> <!-- c -->"}},
 	} {
 		var m Markdown
@@ -171,6 +180,9 @@ func TestMarkdownBombs(t *testing.T) {
 		ticks.WriteString(strings.Repeat("`", i) + "a")
 	}
 	bombs["ticks"] = ticks.String()
+	bombs["images in images"] = strings.Repeat("![", size/6) + "a" + strings.Repeat("](u)", size/6)
+	bombs["links and images"] = strings.Repeat("[![a](u)](u)", size/12)
+	bombs["titles"] = strings.Repeat("](a (", size/5)
 	for name, s := range bombs {
 		for _, w := range []int{1, 100} {
 			var m Markdown
@@ -186,6 +198,32 @@ func TestMarkdownBombs(t *testing.T) {
 			if n := len(m.Shown()); n > 100*len(s) {
 				t.Errorf("%q becomes %d times as long", name, n/len(s))
 			}
+		}
+	}
+}
+
+// What is not visible must not cost anything.
+func TestLongLinesAreCheap(t *testing.T) {
+	line := strings.Repeat("x", 1<<20)
+	s := NewScreen(80, 9)
+	m := Markdown{}
+	p := Viewport{Spans: func(int) []Span { return []Span{{0, len(line), Style{Fg: Red}}, {len(line), len(line) + 1, Style{}}} }}
+	p.Highlight([][]int{{5, len(line)}})
+	for name, draw := range map[string]func(){
+		"markdown": func() { m.Draw(s.View(), "```\n"+line) },
+		"viewport": func() { p.Draw(s.View(), line) },
+	} {
+		draw()
+		text := m.last.source
+		if name == "markdown" {
+			draw = func() { m.Draw(s.View(), text) }
+		}
+		begin := time.Now()
+		for i := 0; i < 20; i++ {
+			draw()
+		}
+		if d := time.Since(begin); d > 100*time.Millisecond {
+			t.Errorf("%s: 20 frames take %v", name, d)
 		}
 	}
 }

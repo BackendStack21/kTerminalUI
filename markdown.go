@@ -18,7 +18,7 @@ import (
 //
 // It knows headings, lists, quotes, code, rules, tables, links, emphasis and
 // strikethrough. Blank lines separate blocks only where the source has some. What it
-// does not know, such as HTML and references to links, is shown as it was written.
+// does not know, such as HTML and references to links, is text like any other.
 // The address of a link is shown after its text, unless they are the same or it leads
 // to a heading. Left out are the titles of links, the languages of blocks of code, and
 // the addresses of images that have a description.
@@ -141,13 +141,32 @@ func (p *markdown) parse(s string) {
 		} else {
 			line, s = s[:i], s[i+1:]
 		}
-		p.source(strings.ReplaceAll(strings.TrimSuffix(line, "\r"), "\t", "    "))
+		p.source(untab(strings.TrimSuffix(line, "\r")))
 	}
 	p.close()
 	p.leave(0)
 	if len(p.out) > 0 {
 		p.out = p.out[:len(p.out)-1] // the last line break
 	}
+}
+
+// untab replaces tabs by spaces up to the next multiple of 4 columns.
+func untab(s string) string {
+	if strings.IndexByte(s, '\t') < 0 {
+		return s
+	}
+	var b strings.Builder
+	col := 0
+	for _, r := range s {
+		if r == '\t' {
+			b.WriteString("    "[col%4:])
+			col = 0
+			continue
+		}
+		b.WriteRune(r)
+		col++
+	}
+	return b.String()
 }
 
 // blanks returns how many spaces s begins with.
@@ -234,13 +253,16 @@ func (p *markdown) source(s string) {
 
 // leaf processes what is left of a line after the k spaces that s begins with.
 func (p *markdown) leaf(s string, k int) {
-	if k > 3 && p.table == nil {
-		if len(p.para) > 0 {
+	p.above = markdownBox{}
+	if k > 3 {
+		if p.table != nil {
+			p.table = append(p.table, cells(s, len(p.align)))
+		} else if len(p.para) > 0 {
 			p.add(s)
-			return
+		} else {
+			p.close()
+			p.code(s[4:])
 		}
-		p.close()
-		p.code(s[4:])
 		return
 	}
 	all := s
@@ -265,12 +287,10 @@ func (p *markdown) leaf(s string, k int) {
 		}
 		return
 	}
-	if c == '`' || c == '~' {
-		if f := len(s) - len(strings.TrimLeft(s, s[:1])); f > 2 && (c == '~' || strings.IndexByte(s[f:], '`') < 0) {
-			p.close()
-			p.fence, p.indent = s[:f], k
-			return
-		}
+	if n := fence(s); n > 0 {
+		p.close()
+		p.fence, p.indent = s[:n], k
+		return
 	}
 	if rule(s) {
 		p.close()
@@ -319,6 +339,17 @@ func hashes(s string) int {
 	return 0
 }
 
+// fence returns the length of the ``` or ~~~ that a block of code begins with.
+func fence(s string) int {
+	if s[0] != '`' && s[0] != '~' {
+		return 0
+	}
+	if n := len(s) - len(strings.TrimLeft(s, s[:1])); n > 2 && (s[0] == '~' || strings.IndexByte(s[n:], '`') < 0) {
+		return n
+	}
+	return 0
+}
+
 // begins reports whether s begins something that ends a paragraph in a box around it.
 func (p *markdown) begins(s string) bool {
 	k := blanks(s)
@@ -326,7 +357,7 @@ func (p *markdown) begins(s string) bool {
 		return false
 	}
 	s = s[k:]
-	return s[0] == '>' || marker(s) > 0 || rule(s) || hashes(s) > 0 || strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~")
+	return s[0] == '>' || marker(s) > 0 || rule(s) || hashes(s) > 0 || fence(s) > 0
 }
 
 // add adds a line to the paragraph.
@@ -657,12 +688,12 @@ type markdownRun struct {
 	begins, ends bool
 }
 
-type markdownOpen struct{ piece, at, runs int }
+type markdownOpen struct{ piece, runs int }
 
 // inline returns the text of a paragraph as it is displayed.
 func (p *markdown) inline(s string, base Style) (string, []Span) {
 	p.pieces, p.open, p.runs = p.pieces[:0], p.open[:0], p.runs[:0]
-	var unclosed map[int]bool // numbers of ` that do not end anything
+	var ticks map[int]int // where the last run of so many ` is
 	begin := 0
 	add := func(text string) {
 		if text != "" {
@@ -695,18 +726,25 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 			for i+n < len(s) && s[i+n] == '`' {
 				n++
 			}
-			end := -1
-			if !unclosed[n] {
-				end = closing(s[i+n:], n)
-			}
-			if end < 0 {
-				if unclosed == nil {
-					unclosed = map[int]bool{}
+			if ticks == nil {
+				ticks = map[int]int{}
+				for at, k := 0, 0; ; {
+					if at, k = backticks(s, at); k == 0 {
+						break
+					}
+					ticks[k] = at
+					at += k
 				}
-				unclosed[n] = true
+			}
+			if ticks[n] <= i {
 				i += n
 				continue
 			}
+			end, k := backticks(s, i+n)
+			for k != n {
+				end, k = backticks(s, end+k)
+			}
+			end -= i + n
 			code := strings.ReplaceAll(s[i+n:i+n+end], "\n", " ")
 			if len(code) > 2 && code[0] == ' ' && code[len(code)-1] == ' ' && strings.TrimSpace(code) != "" {
 				code = code[1 : len(code)-1]
@@ -730,16 +768,12 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 			n = len(t)
 		case '<':
 			end := strings.IndexAny(s[i+1:], "<> \n")
-			if end < 0 {
-				end = len(s) - i - 1
-			}
-			t := s[i+1 : i+1+end]
-			if i+1+end == len(s) || s[i+1+end] != '>' || !strings.ContainsAny(t, ":@") {
-				i += 1 + end
+			if end < 0 || s[i+1+end] != '>' || !isAddress(s[i+1:i+1+end]) {
+				i++
 				continue
 			}
 			n = end + 2
-			piece.text, piece.kind = t, markdownLink
+			piece.text, piece.kind = s[i+1:i+1+end], markdownLink
 		case '!', '[':
 			if c == '!' {
 				if i+1 == len(s) || s[i+1] != '[' {
@@ -750,7 +784,7 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 			}
 			add(s[begin:i])
 			begin = i
-			p.open = append(p.open, markdownOpen{len(p.pieces), i + n, len(p.runs)})
+			p.open = append(p.open, markdownOpen{len(p.pieces), len(p.runs)})
 			piece.text = s[i : i+n]
 		case ']':
 			if len(p.open) == 0 {
@@ -765,17 +799,27 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 				continue
 			}
 			n += size
+			add(s[begin:i])
+			begin = i
+			p.pair(o.runs)
 			from := &p.pieces[o.piece]
 			image := from.text == "!["
 			from.text = ""
 			from.on[markdownLink]++
 			piece.off[markdownLink]++
-			if text := s[o.at:i]; text == "" {
+			empty, rest := true, address // what is not in the text of the link
+			for k, c := range p.pieces[o.piece+1:] {
+				if empty = empty && c.text == ""; k > 99 || !strings.HasPrefix(rest, c.text) { // the limit keeps this fast
+					rest = " "
+					break
+				}
+				rest = rest[len(c.text):]
+			}
+			if empty {
 				piece.text, piece.kind = address, markdownLink
-			} else if !image && address != "" && address[0] != '#' && text != address {
+			} else if !image && rest != "" && address != "" && address[0] != '#' {
 				piece.text, piece.kind = " ("+address+")", markdownAddress
 			}
-			p.pair(o.runs)
 			if !image {
 				p.open = p.open[:0] // a link is not in a link
 			}
@@ -799,22 +843,32 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 	return p.join(base)
 }
 
-// closing returns where the next n backticks are, not more and not less.
-func closing(s string, n int) int {
-	for i := 0; ; {
-		k := strings.IndexByte(s[i:], '`')
-		if k < 0 {
-			return -1
-		}
-		i += k
-		k = i
-		for i < len(s) && s[i] == '`' {
-			i++
-		}
-		if i-k == n {
-			return k
-		}
+// backticks returns where the next ones are from i on, and their number.
+func backticks(s string, i int) (at, n int) {
+	at = strings.IndexByte(s[i:], '`')
+	if at < 0 {
+		return len(s), 0
 	}
+	at += i
+	for at+n < len(s) && s[at+n] == '`' {
+		n++
+	}
+	return at, n
+}
+
+// isAddress reports whether s, which was in < and >, is one like https://go.dev or
+// a@b.c.
+func isAddress(s string) bool {
+	word := func(s, others string) bool {
+		return s != "" && strings.IndexFunc(s, func(r rune) bool {
+			return (r < '0' || r > '9') && (r|0x20 < 'a' || r|0x20 > 'z') && !strings.ContainsRune(others, r)
+		}) < 0
+	}
+	if name, host, ok := strings.Cut(s, "@"); ok && word(name, ".!#$%&'*+/=?^_`{|}~-") && word(host, ".-") {
+		return true
+	}
+	scheme, _, ok := strings.Cut(s, ":")
+	return ok && len(scheme) > 1 && len(scheme) < 33 && scheme[0] > '9' && word(scheme, "+.-")
 }
 
 // destination returns the address in what comes after the text of a link, such as
@@ -853,9 +907,13 @@ func destination(s string) (address string, n int) {
 	}
 	end := i
 	skip()
-	if i > end && i < len(s) && (s[i] == '"' || s[i] == '\'') { // a title
-		k := strings.IndexByte(s[i+1:], s[i])
-		if k < 0 {
+	if i > end && i < len(s) && strings.IndexByte("\"'(", s[i]) >= 0 { // a title
+		ends, last := s[i:i+1], s[i]
+		if last == '(' {
+			ends, last = "()", ')'
+		}
+		k := strings.IndexAny(s[i+1:], ends)
+		if k < 0 || s[i+1+k] != last {
 			return "", 0
 		}
 		i += k + 2

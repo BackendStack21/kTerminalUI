@@ -191,6 +191,11 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 				continue
 			}
 		}
+		if f[x].r >= clusterLo && x > 1 && s.flag(f[x].r) && b[x-1].r == tail && b[x-2].r >= clusterLo && f[x-2].r != unknown {
+			f[x-2].r = unknown // it may have been drawn without its tone, because of the flag
+			x -= 2
+			continue
+		}
 		out = s.move(out, x, y)
 		out = s.pen(out, c.Style)
 		if f[x].r >= clusterLo && x+3 < len(b) && s.flag(f[x+2].r) {
