@@ -10,23 +10,23 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode"
 
 	ktui "github.com/BackendStack21/kTerminalUI"
 )
 
-// TestAgainstTmux plays random frames to a real terminal emulator that shares no
-// code with us and compares what it shows.
-func TestAgainstTmux(t *testing.T) {
+// startTmux returns a function that runs commands of tmux, and what to write to in
+// order to have it on its screen.
+func startTmux(t *testing.T, w, h int) (tmux func(args ...string) string, out *os.File) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not installed")
 	}
-	const w, h = 60, 12
 	dir := t.TempDir()
 	fifo, sock := filepath.Join(dir, "fifo"), filepath.Join(dir, "sock")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tmux := func(args ...string) string {
+	tmux = func(args ...string) string {
 		out, err := exec.Command("tmux", append([]string{"-S", sock, "-f", "/dev/null", "-u"}, args...)...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("tmux %v: %v\n%s", args, err, out)
@@ -34,15 +34,66 @@ func TestAgainstTmux(t *testing.T) {
 		return string(out)
 	}
 	tmux("new-session", "-d", "-x", strconv.Itoa(w), "-y", strconv.Itoa(h), "stty raw -echo; cat "+fifo)
-	defer exec.Command("tmux", "-S", sock, "kill-server").Run()
+	t.Cleanup(func() { exec.Command("tmux", "-S", sock, "kill-server").Run() })
 	tmux("set", "-g", "status", "off")
 	tmux("resize-window", "-x", strconv.Itoa(w), "-y", strconv.Itoa(h))
 	out, err := os.OpenFile(fifo, os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer out.Close()
+	t.Cleanup(func() { out.Close() })
 	out.WriteString("\x1b[?1049h\x1b[?7l")
+	return tmux, out
+}
+
+// A text may be full of marks that the terminal does not know. That must not change
+// anything but the cells of that text.
+func TestHostileMarks(t *testing.T) {
+	const w, h = 30, 6
+	tmux, out := startTmux(t, w, h)
+	s := ktui.NewScreen(w, h)
+	n := 0
+	for r := rune(0x300); r < 0x1e950; r++ {
+		if ktui.RuneWidth(r) != 0 || !unicode.In(r, unicode.Mn, unicode.Me) && r < 0x30000 && !unicode.Is(unicode.Hangul, r) {
+			continue
+		}
+		mark := strings.Repeat(string(r), 64/len(string(r)))
+		if n++; n%h != 0 { // several at once, for speed
+			s.View().Print(4, n%h-1, ktui.Style{}, "x"+mark)
+			s.View().Print(w-1, n%h-1, ktui.Style{}, "x"+mark)
+			continue
+		}
+		s.View().Print(w-1, h-1, ktui.Style{}, "x"+mark)
+		for y := 0; y < h; y++ {
+			s.View().Print(0, y, ktui.Style{}, strconv.Itoa(n%7*100+y))
+			s.View().Print(5, y, ktui.Style{}, "trusted")
+		}
+		out.Write(s.Render(nil))
+		for try := 0; ; try++ {
+			got, bad := strings.Split(tmux("capture-pane", "-p"), "\n"), ""
+			for y := 0; y < h; y++ {
+				if !strings.HasPrefix(got[y], strconv.Itoa(n%7*100+y)) || !strings.Contains(got[y], "trusted") {
+					bad += got[y] + "\n"
+				}
+			}
+			if bad == "" {
+				break
+			}
+			if try == 50 {
+				t.Fatalf("up to %U:\n%s", r, bad)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		s.Clear()
+	}
+	t.Log(n, "marks")
+}
+
+// TestAgainstTmux plays random frames to a real terminal emulator that shares no
+// code with us and compares what it shows.
+func TestAgainstTmux(t *testing.T) {
+	const w, h = 60, 12
+	tmux, out := startTmux(t, w, h)
 
 	texts := []string{
 		"hello world", "a  b", "世界你好", "e\u0301a\u0308", "한국어", "─┼═", "ｶﾀｶﾅ", "👍", "🚀 go", "   ",

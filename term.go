@@ -40,7 +40,7 @@ const (
 // not know.
 const (
 	enterSeq   = "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2027s\x1b[?2027h\x1b[>5u"
-	leaveSeq   = restoreSeq + "\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
+	leaveSeq   = restoreSeq + "\x1b[?2004l\x1b[?7h\x1b[0m\x1b[H\x1b[J\x1b[?25h\x1b[?1049l"
 	restoreSeq = "\x1b[<u\x1b[?2027l\x1b[?2027r" // what enterSeq pushed and saved
 	mouseOn    = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 	mouseOff   = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
@@ -307,7 +307,9 @@ func (t *Term) fit() {
 	if ioctl(t.fd, syscall.TIOCGWINSZ, unsafe.Pointer(&ws)) != nil || ws.rows == 0 || ws.cols == 0 {
 		ws.rows, ws.cols = 24, 80
 	}
-	t.Resize(int(ws.cols), int(ws.rows))
+	// Whoever is at the other end of a connection can claim any size.
+	const most = 1 << 20 // cells, which take 32 MB
+	t.Resize(int(ws.cols), min(int(ws.rows), most/int(ws.cols)))
 }
 
 // Close restores the terminal. Calling it again does nothing.
@@ -454,6 +456,9 @@ func (t *Term) Poll(wait time.Duration) (Event, bool) {
 			return Event{Kind: EventQuit}, true
 		}
 		if ev, ok := t.dec.next(false); ok {
+			if ev.Kind == EventMouse {
+				ev.X, ev.Y = min(ev.X, t.W-1), min(ev.Y, t.H-1)
+			}
 			return ev, true
 		}
 		// Out of input. Look for more whatever the time is, since the program

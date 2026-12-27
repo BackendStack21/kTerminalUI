@@ -216,11 +216,12 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 		default:
 			g := s.clusters[c.r-clusterLo]
 			extra = max(apart(g)-n, 1)
-			if r, _ := utf8.DecodeRuneInString(g); x+n == len(b) && !pictographic(r) {
+			if r, _ := utf8.DecodeRuneInString(g); x+n == len(b) && !pictographic(r) && flat(g) {
 				// Without auto-wrap the cursor stays on the last column, and
 				// some terminals (tmux) then add combining characters to the
 				// cell before it. Emoji have to take their chances: if the
-				// terminal finds them too wide, wrapping would be worse.
+				// terminal finds them too wide, wrapping would be worse. So
+				// do marks that it may not know.
 				out = append(out, "\x1b[?7h"...)
 				out = append(out, g...)
 				out = append(out, "\x1b[?7l"...)
@@ -248,7 +249,7 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 func settled(r rune) bool {
 	switch {
 	case r < 0x600:
-		return true
+		return r != 0xad // soft hyphen
 	case r < 0x606, r == 0x6dd, r == 0x6de, r == 0x70f, r == 0x8e2, // Arabic and Syriac signs that enclose others
 		r >= 0x2ff0 && r < 0x3000, r >= 0x302a && r < 0x3030, r >= 0x31bb && r < 0x31f0, r >= 0x3248 && r < 0x3250,
 		r == 0x2e9a, r >= 0x2ef4 && r < 0x2f00, r >= 0x2fd6 && r < 0x2ff0, r == 0x3097, r == 0x3098,
@@ -260,13 +261,34 @@ func settled(r rune) bool {
 		r >= 0x2e80 && r < 0xa000 && r != 0x303f && (r < 0x4dc0 || r >= 0x4e00) || r >= 0xac00 && r < 0xd7a4 || r >= 0xff00 && r < 0xfff0
 }
 
+// known reports whether all terminals can be expected to know that r is a mark that
+// takes no space. They give those of later versions of Unicode a column.
+func known(r rune) bool {
+	switch r {
+	case 0x7fd, 0x9fe, 0xb55, 0xc04, 0xc3c, 0xd00, 0xd81, 0xeba, 0xece, 0x180f, 0xa69e, 0xa8ff:
+		return false
+	}
+	return r < 0x870 || r >= 0x900 && r < 0x1ab0 && (r < 0xafa || r > 0xaff) || r >= 0x1b00 && r < 0x1df6 ||
+		r >= 0x1dfc && r < 0xd7b0 || r >= 0xfe00 && r < 0x10000
+}
+
+// flat reports whether a cluster is as wide as its first rune on all terminals.
+func flat(g string) bool {
+	for i, r := range g {
+		if i > 0 && (RuneWidth(r) != 0 || !known(r)) {
+			return false
+		}
+	}
+	return true
+}
+
 // apart returns the width of a cluster on terminals that do not know that the emoji
-// that it is made of belong together.
+// or the marks that it is made of belong together.
 func apart(g string) (w int) {
 	last := 0
 	for _, r := range g {
 		n := RuneWidth(r)
-		if regional(r) || r == 0xfe0f && last == 1 {
+		if regional(r) || r == 0xfe0f && last == 1 || n == 0 && !known(r) {
 			w++ // some take two columns for these
 		}
 		w, last = w+n, n

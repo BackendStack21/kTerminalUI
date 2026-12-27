@@ -630,8 +630,10 @@ type FilePicker struct {
 	Dirs   bool     // pick directories, with Space, instead of files
 	Hidden bool     // show names that begin with a dot
 
-	Picked string // set by Handle when the user picks something, clear it yourself
-	Err    error  // why the directory could not be read
+	// Picked is set by Handle when the user picks something, clear it yourself.
+	// Files are not opened: it may be a device or a named pipe.
+	Picked string
+	Err    error // why the directory could not be read
 
 	List
 	entries []os.DirEntry
@@ -711,10 +713,18 @@ func (f *FilePicker) Draw(v View) {
 		case !f.allowed(e.Name()):
 			st.Attr = Dim
 		}
-		x := v.Print(0, 0, st, e.Name())
+		// Names may come from anyone. Show that something is left out of one, be
+		// it for lack of space or because it is invisible.
+		name := strings.Map(func(r rune) rune {
+			if RuneWidth(r) == 0 && !joins(r) {
+				return utf8.RuneError
+			}
+			return r
+		}, e.Name())
 		if st.Attr == Bold {
-			v.Print(x, 0, st, "/")
+			name += "/"
 		}
+		v.PrintFit(0, 0, st, name)
 	})
 }
 
@@ -725,6 +735,9 @@ func (f *FilePicker) path(name string) string {
 		if abs, err := filepath.Abs(p); err == nil {
 			return abs
 		}
+	}
+	if strings.HasPrefix(p, "-") {
+		return "./" + p // so that no command takes it for an option
 	}
 	return p
 }

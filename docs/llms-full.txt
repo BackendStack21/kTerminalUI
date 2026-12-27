@@ -1,6 +1,6 @@
 # ktui
 
-> A terminal UI (TUI) library for Go with zero dependencies: 15 components for full-screen programs on Linux and macOS, in 4,699 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
+> A terminal UI (TUI) library for Go with zero dependencies: 15 components for full-screen programs on Linux and macOS, in 4,757 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
 
 Install: `go get github.com/BackendStack21/kTerminalUI`
 
@@ -554,8 +554,10 @@ type FilePicker struct {
     Dirs   bool     // pick directories, with Space, instead of files
     Hidden bool     // show names that begin with a dot
 
-    Picked string // set by Handle when the user picks something, clear it yourself
-    Err    error  // why the directory could not be read
+    // Picked is set by Handle when the user picks something, clear it yourself.
+    // Files are not opened: it may be a device or a named pipe.
+    Picked string
+    Err    error // why the directory could not be read
 
     List
     // contains filtered or unexported fields
@@ -1089,7 +1091,7 @@ type EventKind uint8
 const (
     EventKey    EventKind = iota + 1 // Key was pressed
     EventMouse                       // Key says what the mouse did at X, Y
-    EventPaste                       // Text was pasted
+    EventPaste                       // Text was pasted, maybe not all of it: more than 16 MB come in parts
     EventResize                      // the terminal is now X by Y
     EventTick                        // Options.Tick elapsed
     EventUser                        // Data was passed to Term.Post

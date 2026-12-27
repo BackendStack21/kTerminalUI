@@ -113,7 +113,7 @@ type EventKind uint8
 const (
 	EventKey    EventKind = iota + 1 // Key was pressed
 	EventMouse                       // Key says what the mouse did at X, Y
-	EventPaste                       // Text was pasted
+	EventPaste                       // Text was pasted, maybe not all of it: more than 16 MB come in parts
 	EventResize                      // the terminal is now X by Y
 	EventTick                        // Options.Tick elapsed
 	EventUser                        // Data was passed to Term.Post
@@ -140,6 +140,10 @@ type decoder struct {
 }
 
 const pasteEnd = "\x1b[201~"
+
+// mostPaste is the size at which a paste is handed over in parts, because one that
+// never ends must not take all of the memory.
+const mostPaste = 1 << 24
 
 func (d *decoder) feed(b []byte) {
 	if d.off >= len(d.buf)-d.off {
@@ -176,6 +180,17 @@ func (d *decoder) next(final bool) (Event, bool) {
 			i := bytes.Index(b[d.scanned:], []byte(pasteEnd))
 			if i < 0 {
 				d.scanned = max(0, len(b)-len(pasteEnd)+1)
+				if n := d.scanned; n >= mostPaste {
+					for i := 0; i < 3 && !utf8.RuneStart(b[n]); i++ {
+						n--
+					}
+					if b[n-1] == '\r' { // LF may follow
+						n--
+					}
+					ev := d.paste(n)
+					d.pasting = true
+					return ev, true
+				}
 				return Event{}, false
 			}
 			ev := d.paste(d.scanned + i)
@@ -262,13 +277,14 @@ func parseEsc(b []byte, final bool) (Event, int) {
 		}
 		ev.Key |= Alt
 		return ev, n + 1
-	case ']', 'P':
+	case ']', 'P', '_':
 		// Not Alt but a late reply to a program that ran before, if what
 		// follows looks like it. It must not be taken for typing.
 		if len(b) == 2 && !final {
 			return Event{}, 0
 		}
-		if len(b) > 2 && (b[2] >= '0' && b[2] <= '9' || b[1] == 'P' && strings.IndexByte(">!$+", b[2]) >= 0) {
+		if len(b) > 2 && (b[1] != '_' && b[2] >= '0' && b[2] <= '9' || b[1] == '_' && b[2] == 'G' ||
+			b[1] == ']' && b[2]|0x20 == 'l' || b[1] == 'P' && strings.IndexByte(">!$+", b[2]) >= 0) {
 			i := 2
 			for ; i < len(b) && (b[i] >= ' ' || b[i] == 7 || b[i] == 0x1b); i++ {
 				switch {
@@ -417,7 +433,9 @@ func csi(p [4]int, alt [3]int, private, final byte) Event {
 	case 'Z':
 		k = Shift | KeyTab
 	default:
-		k = letterKey(final)
+		if final != 'R' || p[0] <= 1 { // otherwise it is not F3 but the position of the cursor
+			k = letterKey(final)
+		}
 	}
 	if m := Key(p[1] - 1); p[1] > 0 {
 		if m&0x38 != 0 { // Super, Hyper or Meta: not ours to interpret

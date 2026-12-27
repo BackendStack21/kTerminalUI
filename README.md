@@ -148,9 +148,14 @@ signals.
 - 24-bit colour, reduced to 256, 16 or none as `COLORTERM`, `TERM` and `NO_COLOR` say.
 - Flicker-free on terminals with synchronized output.
 - The terminal is restored on return, on panics in the two functions, and on SIGINT,
-  SIGTERM and SIGHUP. A panic in another goroutine cannot be caught.
+  SIGTERM and SIGHUP. A panic in another goroutine cannot be caught, and `os.Exit` or
+  `log.Fatal` skip it: call `Close` before them.
 - Printing untrusted text is safe: control characters, and those that change the
   direction of text, never reach the terminal. A tab becomes four spaces.
+- A hostile terminal, such as the client of a program that is served by ssh, cannot
+  crash it or take its memory with a huge window or an endless paste. What it can do is
+  type, also by ending a paste early: a paste is no proof that nobody pressed Enter.
+  Set `Limit` on text fields and on the filter of a `Picker` for people you do not trust.
 
 ## Tests
 

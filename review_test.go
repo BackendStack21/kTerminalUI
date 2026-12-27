@@ -2,6 +2,7 @@ package ktui
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Regression tests for what adversarial reviews have found.
@@ -443,5 +445,95 @@ func TestRxvtAlt(t *testing.T) {
 		if got := strings.Join(strings.Fields(decode(d, true)), " "); got != want {
 			t.Errorf("%q: got %s, want %s", in, got, want)
 		}
+	}
+}
+
+// A paste that does not end must not take all of the memory.
+func TestHugePaste(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	pieces := []string{"a", "é", "世界", "👍", "\r\n", "\r", "\n", "\x1b[201", "\x1b["}
+	var in strings.Builder
+	for in.Len() < 3*mostPaste {
+		in.WriteString(strings.Repeat(pieces[r.Intn(len(pieces))], 1+r.Intn(500)))
+	}
+	all := in.String() + "."
+	d := &decoder{}
+	d.feed([]byte("\x1b[200~"))
+	got, parts := "", 0
+	for rest := all + pasteEnd + "q"; ; {
+		if ev, ok := d.next(false); ok {
+			if ev.Kind != EventPaste {
+				if ev.Key != 'q' || rest != "" {
+					t.Fatal(ev)
+				}
+				break
+			}
+			if !utf8.ValidString(ev.Text) {
+				t.Fatal("a character is split")
+			}
+			got += ev.Text
+			parts++
+			continue
+		}
+		if len(d.buf)-d.off > mostPaste+1<<17 {
+			t.Fatal(len(d.buf), "bytes are kept")
+		}
+		n := min(len(rest), 1<<16-r.Intn(9))
+		d.feed([]byte(rest[:n]))
+		rest = rest[n:]
+	}
+	if want := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(all); got != want || parts < 3 {
+		t.Errorf("%d bytes in %d parts, not the same as %d", len(got), parts, len(want))
+	}
+}
+
+// Whoever is at the other end can claim any size of the window.
+func TestHugeWindow(t *testing.T) {
+	p := newPTY(t)
+	p.resize(65535, 65535)
+	term := p.open(Options{Mouse: true})
+	defer term.Close()
+	if term.W != 65535 || term.H < 1 || term.W*term.H > 1<<20 {
+		t.Errorf("%d by %d", term.W, term.H)
+	}
+	p.typed("\x1b[<0;16777215;16777215M")
+	if ev, ok := term.Poll(5 * time.Second); !ok || ev.X != term.W-1 || ev.Y != term.H-1 {
+		t.Errorf("%+v", ev)
+	}
+}
+
+func TestForeignReplies(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x1b]lrm -rf\x1b\\q": "q", "\x1b]Licon\x07q": "q", "\x1b_Gi=1;OK\x1b\\q": "q", "\x1b[24;3Rq": "q",
+		"\x1b[1;3R": "alt+f3", "\x1b]q": "alt+] q", "\x1b_q": "alt+_ q", "\x1b_1": "alt+_ 1", "\x1b]": "alt+]", "\x1b_": "alt+_",
+	} {
+		d := &decoder{}
+		d.feed([]byte(in))
+		if got := strings.Join(strings.Fields(decode(d, true)), " "); got != want {
+			t.Errorf("%q: got %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestFilePickerNames(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"-rf", "a.pdf", "a\u200b.pdf", "b.pdf" + strings.Repeat(" ", 60) + ".sh"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Skip(err)
+		}
+	}
+	old, _ := os.Getwd()
+	defer os.Chdir(old)
+	os.Chdir(dir)
+	var f FilePicker
+	s := NewScreen(20, 6)
+	f.Draw(s.View())
+	rows := strings.Split(s.String(), "\n")
+	if rows[2] == rows[3] || !strings.HasSuffix(rows[4], "…") {
+		t.Errorf("%q", rows)
+	}
+	f.Handle(Event{Kind: EventKey, Key: KeyEnter})
+	if f.Picked != "./-rf" {
+		t.Errorf("picked %q", f.Picked)
 	}
 }

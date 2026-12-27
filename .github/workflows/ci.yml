@@ -15,8 +15,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: {go-version: "${{ matrix.go }}", cache: false}
       - run: go vet ./...
       - run: go test -race -timeout 120s ./...
@@ -29,8 +29,8 @@ jobs:
       matrix:
         target: [FuzzTermContract, FuzzScreen, FuzzPrint, FuzzWidgets, FuzzDecoder, FuzzWrap, FuzzTextArea, FuzzFuzzy, FuzzViewContract, FuzzWidgetContract, FuzzTextContract, FuzzKeyContract]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: {go-version: stable, cache: false}
       - run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime 60s -fuzzminimizetime 100x .
       - if: failure()
@@ -40,8 +40,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: {go-version: stable, cache: false}
       - run: |
           for f in $(go test -list '^FuzzModel' . | grep ^Fuzz); do
@@ -54,8 +54,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with: {go-version: stable, cache: false}
       - run: sudo apt-get update && sudo apt-get install -y tmux
       - run: go test -count=10 ./...

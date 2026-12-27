@@ -23,7 +23,8 @@ type emulator struct {
 	syncDepth int
 	lo, hi    int  // scrolling region
 	old       bool // knows no emoji sequences and no recent version of Unicode
-	apart     bool // draws the emoji of a sequence one after the other
+	apart     bool // draws the emoji of a sequence, and marks that it does not know, one after the other
+	wrap      bool
 }
 
 func newEmulator(t testing.TB, w, h int) *emulator {
@@ -51,11 +52,11 @@ func narrows(g string) bool {
 	return strings.ContainsRune(g, 0xfe0f) || r >= 0x2300 && r < 0x2e80 || r >= 0x4dc0 && r < 0x4e00 || r >= 0x1d300 && r < 0x1d380
 }
 
-// parts splits a sequence of emoji.
+// parts splits a sequence of emoji, and splits off marks of recent versions of Unicode.
 func parts(g string) (list []string) {
 	joined := false
 	for _, r := range g {
-		if r >= 0x1f000 && r < 0x20000 || list == nil || joined {
+		if r >= 0x1f000 && r < 0x20000 || list == nil || joined || r >= 0x1ab0 && r < 0x1b00 || r >= 0x113b8 && r < 0x113e8 {
 			list = append(list, "")
 		}
 		list[len(list)-1] += string(r)
@@ -68,8 +69,14 @@ func (e *emulator) put(g string, w int) {
 	if p := parts(g); e.apart && len(p) > 1 {
 		e.put(p[0], w)
 		for _, g := range p[1:] {
-			if e.x+2 <= e.w { // others ignore it, too, when not wrapping
-				e.put(g, 2)
+			w := 1
+			if r, _ := utf8.DecodeRuneInString(g); r >= 0x1f000 {
+				w = 2
+			}
+			if e.x+w <= e.w { // others ignore it, too, when not wrapping
+				e.put(g, w)
+			} else if e.wrap {
+				e.t.Fatalf("%q ends up in the next line", g)
 			}
 		}
 		return
@@ -138,7 +145,8 @@ func (e *emulator) csi(params string, final byte) {
 	switch {
 	case params == "?2026":
 		e.syncDepth += map[byte]int{'h': 1, 'l': -1}[final]
-	case params == "?7": // no effect, as nothing is ever printed past the edge
+	case params == "?7":
+		e.wrap = final == 'h'
 	case params == "?25":
 		e.curOn = final == 'h'
 	case final == 'H':
@@ -262,6 +270,7 @@ var samples = []string{
 	"hello", "a b  c", "世界", "é", "e\u0301x", "👩‍👩‍👧‍👦", "🇩🇪🇫🇷", "❤️", "👍🏽!", "\x1b[31mred", "\xff\xfe", "", "   ",
 	"─│┌", "x\u202ey", "\u0301", "한국어", "ᄒ\u1161\u11ab", "a\tb\nc", "🏴\U000e0067\U000e0062\U000e007f", "\u009b1m", "1️⃣", "\x9b\u0301[31m",
 	"☰ menu", "⚠️  disk", "䷀", "a\u061cb\u180e", "\U000e0001x\U0001d173",
+	"x" + strings.Repeat("\u1ad0", 20), "y\U000113bbz",
 }
 
 func randomStyle(r *rand.Rand) Style {
