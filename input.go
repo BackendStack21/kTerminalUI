@@ -101,7 +101,7 @@ func (k Key) String() string {
 		return s + string(rune(k))
 	}
 	names := strings.Fields(keyNames)
-	if i := int(k - KeyEsc); i < len(names) {
+	if i := k - KeyEsc; i < Key(len(names)) {
 		return s + names[i]
 	}
 	return s + "unknown"
@@ -187,8 +187,9 @@ func (d *decoder) next(final bool) (Event, bool) {
 					if b[n-1] == '\r' { // LF may follow
 						n--
 					}
+					doubt := d.doubt
 					ev := d.paste(n)
-					d.pasting = true
+					d.pasting, d.doubt = true, doubt
 					return ev, true
 				}
 				return Event{}, false

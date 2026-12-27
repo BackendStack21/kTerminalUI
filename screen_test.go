@@ -242,6 +242,9 @@ func (e *emulator) check(s *Screen) {
 		if sgr = s2.pen(nil, c.Style); len(sgr) > 0 {
 			ref.write(string(sgr))
 		}
+		if e.apart && i%e.w > 1 && (s.flag(c.r) && s.back[i-2].r >= clusterLo || i%e.w > 2 && s.flag(s.back[i-1].r) && s.back[i-3].r >= clusterLo) {
+			continue // flags may be covered by a flag or emoji before them
+		}
 		want := " "
 		switch {
 		case c.r == tail:
@@ -253,6 +256,9 @@ func (e *emulator) check(s *Screen) {
 			want = s.clusters[c.r-clusterLo]
 			if e.apart {
 				want = parts(want)[0]
+			}
+			if r, n := utf8.DecodeRuneInString(want); i%e.w+RuneWidth(r) == e.w && e.text[i] == want[:n] && !flat(want) {
+				want = want[:n] // the marks are left out
 			}
 		case c.r > 0:
 			want = string(c.r)

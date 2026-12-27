@@ -1,6 +1,9 @@
 package ktui
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // View is a rectangle of a [Screen] with its own coordinates. Everything drawn
 // through it is clipped to it. Views are plain values: create, copy, keep and
@@ -161,7 +164,8 @@ func (v View) Print(x, y int, st Style, s string) int {
 		}
 		r, n, w := next(s[i:])
 		if r == clusterLo {
-			r = v.s.intern(s[i : i+n])
+			// A joiner at the end would take in the next cell.
+			r = v.s.intern(strings.TrimRight(s[i:i+n], "\u200d"))
 		}
 		i += n
 		if w == 0 {

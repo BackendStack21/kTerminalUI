@@ -133,6 +133,7 @@ type Screen struct {
 
 	style  Style // current terminal pen
 	cx, cy int   // current terminal write position, -1 is unknown
+	drawn  int   // columns before this need no repair, though the character before them was drawn
 }
 
 // NewScreen returns a blank screen of the given size.

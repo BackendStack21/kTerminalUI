@@ -692,7 +692,7 @@ func (f *FilePicker) load() {
 func (f *FilePicker) Draw(v View) {
 	f.load()
 	head := v.CutTop(1)
-	head.Print(0, 0, Style{Attr: Bold}, f.path(""))
+	head.Print(0, 0, Style{Attr: Bold}, reveal(f.path("")))
 	if f.Err != nil {
 		v.Text(Style{Fg: Red}, f.Err.Error(), 0)
 		return
@@ -713,19 +713,33 @@ func (f *FilePicker) Draw(v View) {
 		case !f.allowed(e.Name()):
 			st.Attr = Dim
 		}
-		// Names may come from anyone. Show that something is left out of one, be
-		// it for lack of space or because it is invisible.
-		name := strings.Map(func(r rune) rune {
-			if RuneWidth(r) == 0 && !joins(r) {
-				return utf8.RuneError
-			}
-			return r
-		}, e.Name())
+		name := reveal(e.Name())
 		if st.Attr == Bold {
 			name += "/"
 		}
 		v.PrintFit(0, 0, st, name)
 	})
+}
+
+// reveal puts U+FFFD in place of invisible characters. Names of files may come from
+// anyone, and different ones should not look the same.
+func reveal(name string) string {
+	last := rune(0) // that is visible
+	return strings.Map(func(r rune) rune {
+		switch {
+		case RuneWidth(r) > 0:
+			last = r
+			return r
+		case last == 0, !joins(r), r == 0x34f:
+		case r == 0x200c, r == 0x200d, r >= 0xfe00 && r <= 0xfe0f:
+			if last >= 0x600 && last < 0x1100 || pictographic(last) { // they do have an effect there
+				return r
+			}
+		case r < 0xe0000, last == 0x1f3f4: // tags belong to that flag
+			return r
+		}
+		return utf8.RuneError
+	}, name)
 }
 
 // path returns the path of an entry, or of the directory itself.

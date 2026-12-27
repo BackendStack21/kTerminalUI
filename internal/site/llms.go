@@ -33,7 +33,7 @@ const rules = `- Import it as ktui: ` + "`import ktui \"" + module + "\"`" + `. 
 - You decide which widget has the focus: pass events to that one only, and true as the focus argument of its Draw.
 - Ctrl+C does not end the program by itself. Return false for ` + "`ktui.Ctrl | 'c'`" + `.
 - Compare keys with ` + "`ev.Key`" + `: 'q', ktui.KeyEnter, ktui.Ctrl | 's', ktui.Shift | ktui.KeyTab. It is zero for other kinds of events, so there is no need to check ev.Kind first.
-- Pasted text comes as one EventPaste, not as keys. The text widgets handle it.
+- Pasted text comes as an EventPaste, not as keys. The text widgets handle it. If you do so yourself, append ev.Text: more than 16 MB come in parts.
 - All drawing and handling happens on one goroutine. From other goroutines call only ` + "`t.Post(data)`" + `, which arrives as an EventUser with ev.Data. Never block in handle: start a goroutine and post the result.
 - Animation and clocks need ` + "`ktui.Options{Tick: 100 * time.Millisecond}`" + `, the mouse needs ` + "`Mouse: true`" + `.
 - Colours and attributes go in a ` + "`ktui.Style{Fg: ktui.Cyan, Attr: ktui.Bold}`" + `, never as escape sequences in strings, which are made harmless. ` + "`v.Paint(style)`" + ` returns a view on which that style is the default.

@@ -395,7 +395,7 @@ func TestIndexedColours(t *testing.T) {
 }
 
 func TestApart(t *testing.T) {
-	for g, want := range map[string]int{"❤️‍🔥": 4, "🏳️‍🌈": 4, "👩‍❤️‍👩": 6, "👩‍💻": 4, "🇩🇪": 4, "❤️": 2} {
+	for g, want := range map[string]int{"❤️‍🔥": 5, "🏳️‍🌈": 5, "👩‍❤️‍👩": 7, "👩‍💻": 4, "🇩🇪": 4, "❤️": 3, "☝🏽": 4} {
 		if got := apart(g); got != want {
 			t.Errorf("%s: %d, not %d", g, got, want)
 		}
@@ -535,5 +535,61 @@ func TestFilePickerNames(t *testing.T) {
 	f.Handle(Event{Kind: EventKey, Key: KeyEnter})
 	if f.Picked != "./-rf" {
 		t.Errorf("picked %q", f.Picked)
+	}
+}
+
+// A text must not affect what is drawn next to it.
+func TestNeighbours(t *testing.T) {
+	for _, tt := range []struct{ text, want, no string }{
+		{"é\u200d│", "é", "\u200d"},                                                // tmux would add the line to the first cell
+		{"│🇩🇪", "\x1b[2H   \x1b[2;2H🇩🇪\x1b[2H│", "│🇩"},                             // or the flag to the line
+		{"🇩│", "\ufffd", "🇩"},                                                      // or half a flag to anything
+		{"🏽👍", "\ufffd", "🏽"},                                                      // likewise
+		{"\u3164a", "\u3164\x1b[2;3Ha", "\u3164a"},                                 // it leaves out this one
+		{"         ㉈\u0301", "\x1b[X㉈", "\u0301"},                                  // may be too wide for the last column
+		{"         x\u1ad0", "\x1b[Xx", "\u1ad0"},                                  // so may this
+		{"         x\u0301", "\x1b[?7hx\u0301\x1b[?7l", "\x1b[?7hx\u0301\x1b[?7h"}, // but not this
+	} {
+		s := NewScreen(10, 3)
+		s.Render(nil)
+		s.View().Print(0, 1, Style{}, tt.text)
+		if got := string(s.Render(nil)); !strings.Contains(got, tt.want) || strings.Contains(got, tt.no) {
+			t.Errorf("%+q: %q, want %q in it", tt.text, got, tt.want)
+		}
+		if got := string(s.Render(nil)); strings.Contains(got, "\x1b[X") {
+			t.Errorf("%+q: %q is drawn again", tt.text, got)
+		}
+	}
+}
+
+func TestReveal(t *testing.T) {
+	for _, name := range []string{"a.go", "日本", "e\u0301", "👩\u200d🚀", "❤\ufe0f", "می\u200cخواهم", "\u1112\u1161\u11ab", "🏴\U000e0067\U000e007f"} {
+		if got := reveal(name); got != name {
+			t.Errorf("%+q becomes %+q", name, got)
+		}
+	}
+	for name, want := range map[string]string{"\u0301az": "�az", "a\u200dz": "a�z", "a\U000e0041z": "a�z", "a\ufe0f": "a�", "漢\U000e0100": "漢�",
+		"a\u200b": "a�", "a\u034f": "a�", "日\u200d": "日�"} {
+		if got := reveal(name); got != want {
+			t.Errorf("%+q becomes %+q, want %+q", name, got, want)
+		}
+	}
+}
+
+// If the terminal is given back twice, the second time must not wipe the screen of
+// the shell.
+func TestAbandonTwice(t *testing.T) {
+	p := newPTY(t)
+	term := p.open(Options{})
+	term.leave()
+	p.expect(leaveSeq)
+	term.mu.Lock()
+	term.abandon()
+	term.mu.Unlock()
+	p.expect("\x1b[0 q" + mouseOff + restoreSeq)
+	term.raw = true // so that Close has something to do
+	term.Close()
+	if s := (Key(1<<31) | KeyF1).String(); !strings.HasSuffix(s, "unknown") {
+		t.Error(s)
 	}
 }

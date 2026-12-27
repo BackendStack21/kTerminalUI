@@ -911,7 +911,7 @@ func TestWidthMore(t *testing.T) {
 			t.Errorf("%U has width %d, want %d", r, got, want)
 		}
 	}
-	for s, want := range map[string]int{"a\u200d👩": 3, "a🏽": 3, "👍👍": 4, "👍🏻": 2, "👍🏿": 2, "🇦🇿": 2, "🇿🇦": 2, "🇦👍": 3, "a🇦🇿": 3,
+	for s, want := range map[string]int{"a\u200d👩": 3, "a🏽": 2, "🏽": 1, "🇩": 1, "a🇩b": 3, "👍👍": 4, "👍🏻": 2, "👍🏿": 2, "🇦🇿": 2, "🇿🇦": 2, "🇦👍": 3, "a🇦🇿": 3,
 		"❤\ufe0f\u200d🔥": 2, "\u2194\ufe0f": 2, "\x7f\u0080\u009f": 3, "\t\r\n": tabWidth + 1, "❤\ufe0f👍": 4} {
 		if got := Width(s); got != want {
 			t.Errorf("%q has width %d, want %d", s, got, want)

@@ -56,7 +56,7 @@ func RuneWidth(r rune) int {
 // joins reports whether r takes no space of its own but belongs with the
 // character before it.
 func joins(r rune) bool {
-	return r >= 0x300 && (unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) ||
+	return r >= 0x300 && (r == 0x1171e || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) ||
 		r == 0x200c || r == 0x200d || // joiners
 		r >= 0x1160 && r <= 0x11ff || r >= 0xd7b0 && r <= 0xd7fb || // conjoining Hangul
 		r >= 0xe0020 && r <= 0xe007f) // tags, as used by subdivision flags
@@ -68,11 +68,21 @@ func pictographic(r rune) bool {
 	return r >= 0x1f000 && r < 0x20000 || r >= 0x2190 && r < 0x2e80
 }
 
+// emoji reports whether U+FE0F turns r into an emoji.
+func emoji(r rune) bool {
+	return pictographic(r) || r >= '0' && r <= '9' || strings.ContainsRune("#*©®‼⁉™ℹ〰〽㊗㊙", r)
+}
+
 func regional(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
 
 const tabWidth = 4 // without tab stops, so that a tab is as wide anywhere
 
-const maxCluster = 64 // bytes, to keep combining-mark abuse out of the terminal
+// Limits in bytes, to keep combining-mark abuse out of the terminal. In tmux 3.4 the first
+// mark that does not fit in a cell replaces the character in the next one.
+const (
+	maxCluster = 64
+	maxMarks   = 23
+)
 
 // next splits the first user-perceived character off s, which must not be
 // empty. It returns its length in bytes and width in columns. If it is made of
@@ -94,33 +104,47 @@ func next(s string) (r rune, n, w int) {
 		return utf8.RuneError, n, 1
 	}
 	w = RuneWidth(r)
-	if n == len(s) || s[n] < utf8.RuneSelf || w == 0 || r == utf8.RuneError {
+	if tone := r >= 0x1f3fb && r <= 0x1f3ff; r >= 0x1f1e6 && (tone || regional(r)) {
+		// Without the other half, terminals join half of a flag or a skin tone to
+		// what is next to it, which may belong to something else.
+		if c, _ := utf8.DecodeRuneInString(s[n:]); tone || !regional(c) {
+			return utf8.RuneError, n, 1
+		}
+	}
+	if n == len(s) || s[n] < utf8.RuneSelf || w == 0 || r == utf8.RuneError || r == 0x3164 { // tmux leaves out this filler, but not its marks
 		return r, n, w
 	}
-	base, end := r, n
+	base, end, last := r, n, r
 	for end < len(s) {
 		c, m := utf8.DecodeRuneInString(s[end:])
+		most := maxCluster
 		switch {
+		case c == 0xfe0f && (joins(last) || !emoji(base)):
+			m = 0 // without effect, but tmux 3.4 has it take more space
 		case joins(c):
 			if c == 0xfe0f {
 				w = 2 // emoji presentation selector
 			}
+			if c != 0x200d && c < 0xe0000 {
+				most = maxMarks
+			}
 			if c == 0x200d && pictographic(base) {
-				if p, k := utf8.DecodeRuneInString(s[end+m:]); pictographic(p) {
-					m += k
+				if p, k := utf8.DecodeRuneInString(s[end+m:]); pictographic(p) && !regional(p) {
+					c, m = p, m+k
 				}
 			}
-		case c >= 0x1f3fb && c <= 0x1f3ff && pictographic(base): // skin tone
+		case c >= 0x1f3fb && c <= 0x1f3ff && pictographic(last) && !(last >= 0x1f3fb && last <= 0x1f3ff): // skin tone
 			w = 2
 		case end == n && regional(base) && regional(c): // flag
 			w = 2
 		default:
 			m = 0
 		}
-		if m == 0 || end+m > maxCluster {
+		if m == 0 || end+m > most {
 			break // marks left over have width 0 and are dropped by Print
 		}
 		end += m
+		last = c
 	}
 	if end > n {
 		r = clusterLo

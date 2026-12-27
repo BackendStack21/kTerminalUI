@@ -151,7 +151,8 @@ signals.
   SIGTERM and SIGHUP. A panic in another goroutine cannot be caught, and `os.Exit` or
   `log.Fatal` skip it: call `Close` before them.
 - Printing untrusted text is safe: control characters, and those that change the
-  direction of text, never reach the terminal. A tab becomes four spaces.
+  direction of text, never reach the terminal. Nor can marks and joiners affect what is
+  drawn next to them. A tab becomes four spaces, and half of a flag becomes �.
 - A hostile terminal, such as the client of a program that is served by ssh, cannot
   crash it or take its memory with a huge window or an endless paste. What it can do is
   type, also by ending a paste early: a paste is no proof that nobody pressed Enter.

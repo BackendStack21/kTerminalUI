@@ -166,6 +166,7 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 	for end > 0 && b[end-1] == (cell{}) {
 		end--
 	}
+	s.drawn = 0
 	for x := 0; x < len(b); {
 		c := b[x]
 		if c == f[x] {
@@ -179,13 +180,27 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 			}
 			s.cx = x
 		}
-		if s.cx == x && s.cy == y && x > 0 && c.r >= utf8.RuneSelf && !settled(c.r) {
-			// Some marks have a cell of their own here, but join the character
-			// before them on other terminals, unless the cursor was moved.
-			s.cx = -1
+		if c.r >= utf8.RuneSelf && x > 0 {
+			if s.cx == x && s.cy == y && !settled(c.r) {
+				// Some marks have a cell of their own here, but join the character
+				// before them on other terminals, unless the cursor was moved.
+				s.cx = -1
+			}
+			if s.flag(c.r) && (b[x-1].r < 0 || b[x-1].r >= utf8.RuneSelf) {
+				out, x = s.flags(out, x, y, b, f)
+				continue
+			}
 		}
 		out = s.move(out, x, y)
 		out = s.pen(out, c.Style)
+		if f[x].r >= clusterLo && x+3 < len(b) && s.flag(f[x+2].r) {
+			// tmux 3.4 may have taken the first half of the flag for the second
+			// half of an emoji. Then writing there erases what is before it.
+			out = append(out, "\x1b[4X"...)
+			for i := x; i < x+4; i++ {
+				f[i].r = unknown
+			}
+		}
 		if x >= end && len(b)-x > 3 {
 			return append(out, "\x1b[K"...)
 		}
@@ -204,6 +219,8 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 				} else {
 					out = append(out, "\x1b[2X"...)
 				}
+			} else if !sure && x+1 == len(b) {
+				out = append(out, "\x1b[X"...) // it is not drawn if it is found to be wide
 			}
 		}
 		switch {
@@ -216,16 +233,19 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 		default:
 			g := s.clusters[c.r-clusterLo]
 			extra = max(apart(g)-n, 1)
-			if r, _ := utf8.DecodeRuneInString(g); x+n == len(b) && !pictographic(r) && flat(g) {
+			if r, first := utf8.DecodeRuneInString(g); x+n == len(b) && !pictographic(r) {
 				// Without auto-wrap the cursor stays on the last column, and
 				// some terminals (tmux) then add combining characters to the
-				// cell before it. Emoji have to take their chances: if the
-				// terminal finds them too wide, wrapping would be worse. So
-				// do marks that it may not know.
-				out = append(out, "\x1b[?7h"...)
-				out = append(out, g...)
-				out = append(out, "\x1b[?7l"...)
-				break
+				// cell before it. But if the terminal finds the cluster too
+				// wide, wrapping would be worse: do without the marks. Emoji
+				// have to take their chances.
+				if flat(g) {
+					out = append(out, "\x1b[?7h"...)
+					out = append(out, g...)
+					out = append(out, "\x1b[?7l"...)
+					break
+				}
+				g = g[:first]
 			}
 			out = append(out, g...)
 		}
@@ -235,12 +255,57 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 			// Do not rely on where the cursor is now, and repair the next
 			// cells in case the terminal needs more of them for it.
 			s.cx = -1
-			for i := x; i < min(x+extra, len(b)); i++ {
+			for i := max(x, s.drawn); i < min(x+extra, len(b)); i++ {
 				f[i].r = unknown
 			}
 		}
 	}
 	return out
+}
+
+// flags draws the flags around column x, and returns where to go on. tmux 3.4 joins flags to any character before them that is not
+// ASCII. So draw them from right to left with a blank before each, and then have the
+// character before them drawn again. Should a terminal take twice the space for flags,
+// they cover each other, but nothing else.
+func (s *Screen) flags(out []byte, x, y int, b, f []cell) (_ []byte, next int) {
+	lo, hi := x, x+2
+	for lo > 1 && s.flag(b[lo-2].r) {
+		lo -= 2
+	}
+	for hi < len(b) && s.flag(b[hi].r) {
+		hi += 2
+	}
+	next = lo
+	if lo > 0 && (b[lo-1].r < 0 || b[lo-1].r >= utf8.RuneSelf) {
+		if next--; b[next].r == tail {
+			next--
+		}
+	}
+	out = s.pen(s.move(out, next, y), Style{})
+	for i := next; i < hi; i++ {
+		out = append(out, ' ')
+		f[i].r = unknown
+	}
+	for i := hi - 2; i >= lo; i -= 2 {
+		s.cx = -1
+		out = s.pen(s.move(out, i, y), b[i].Style)
+		out = append(out, s.clusters[b[i].r-clusterLo]...)
+	}
+	s.cx = -1
+	copy(f[lo:hi], b[lo:hi])
+	for i := hi; i < min(hi+2, len(b)); i++ {
+		f[i].r = unknown // some take twice the space for it
+	}
+	s.drawn = hi
+	return out, next
+}
+
+func (s *Screen) flag(r rune) bool {
+	if r < clusterLo {
+		return false
+	}
+	c, _ := utf8.DecodeRuneInString(s.clusters[r-clusterLo])
+	return regional(c)
 }
 
 // settled reports whether all terminals can be expected to agree on the width of
@@ -254,6 +319,7 @@ func settled(r rune) bool {
 		r >= 0x2ff0 && r < 0x3000, r >= 0x302a && r < 0x3030, r >= 0x31bb && r < 0x31f0, r >= 0x3248 && r < 0x3250,
 		r == 0x2e9a, r >= 0x2ef4 && r < 0x2f00, r >= 0x2fd6 && r < 0x2ff0, r == 0x3097, r == 0x3098,
 		r >= 0x3100 && r < 0x3105, r == 0x3130, r == 0x318f, r == 0x321f, // not assigned
+		r == 0x3164,              // a filler that tmux leaves out
 		r == 0xff9e, r == 0xff9f: // halfwidth voicing marks
 		return false
 	}
@@ -272,10 +338,11 @@ func known(r rune) bool {
 		r >= 0x1dfc && r < 0xd7b0 || r >= 0xfe00 && r < 0x10000
 }
 
-// flat reports whether a cluster is as wide as its first rune on all terminals.
+// flat reports whether all terminals can be expected to find a cluster of marks as wide
+// as we do.
 func flat(g string) bool {
 	for i, r := range g {
-		if i > 0 && (RuneWidth(r) != 0 || !known(r)) {
+		if i == 0 && r&^7 == 0x3248 || i > 0 && (RuneWidth(r) != 0 || !known(r)) { // numbers in black squares
 			return false
 		}
 	}
@@ -288,7 +355,7 @@ func apart(g string) (w int) {
 	last := 0
 	for _, r := range g {
 		n := RuneWidth(r)
-		if regional(r) || r == 0xfe0f && last == 1 || n == 0 && !known(r) {
+		if regional(r) || r == 0xfe0f && last == 1 || n == 0 && !known(r) || n == 1 && pictographic(r) {
 			w++ // some take two columns for these
 		}
 		w, last = w+n, n

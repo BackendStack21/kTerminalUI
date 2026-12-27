@@ -1,16 +1,19 @@
 package bench
 
 import (
+	"fmt"
 	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	ktui "github.com/BackendStack21/kTerminalUI"
 )
@@ -87,6 +90,110 @@ func TestHostileMarks(t *testing.T) {
 		s.Clear()
 	}
 	t.Log(n, "marks")
+}
+
+// Trusted and hostile texts take turns in each row. Whatever the hostile ones are, the
+// others have to be where they belong, and so has the cursor.
+func TestHostileText(t *testing.T) {
+	const w, h = 60, 12
+	tmux, out := startTmux(t, w, h)
+	seed := time.Now().UnixNano()
+	if s, err := strconv.ParseInt(os.Getenv("SEED"), 10, 64); err == nil {
+		seed = s
+	}
+	r := rand.New(rand.NewSource(seed))
+	planes := []int{0x900, 0x3400, 0x10000, 0x20000, 0xe0200}
+	char := func() string {
+		for {
+			if c := rune(r.Intn(planes[r.Intn(len(planes))])); c >= 0xa0 && utf8.ValidRune(c) {
+				return string(c)
+			}
+		}
+	}
+	nasty := []string{"🇩🇪", "🇩", "🏽", "\u3164", "\u200d", "👩\u200d", "ᄀ", "ᅡ", "\ufe0f", "\u0301", "㉈", "\U0001171e", "👍", "~", "漢", "☝", "\u00ad", "\u200c", "\u115f", "\uffa0"}
+	hostile := func() (s string) {
+		for n := 1 + r.Intn(4); n > 0; n-- {
+			if c := char(); r.Intn(2) == 0 {
+				s += strings.Repeat(c, 1+r.Intn(3)*r.Intn(12))
+			} else {
+				s += nasty[r.Intn(len(nasty))]
+			}
+		}
+		return s
+	}
+	type part struct {
+		text string // "" if it is hostile
+		evil string
+		w    int
+	}
+	row := func() (row []part) {
+		for x, good := 0, r.Intn(2) == 0; x < w; good = !good {
+			p := part{w: 1 + r.Intn(4)}
+			if w-x-p.w < 2 {
+				p.w = w - x
+			}
+			if x += p.w; good {
+				for i := 0; i < p.w; i++ {
+					p.text += string(rune('A' + r.Intn(26)))
+				}
+				if p.w == 3 {
+					p.text = []string{"│AB", "AB│", "界C", "D각", "E…│", p.text}[r.Intn(6)]
+				}
+			} else if r.Intn(8) > 0 {
+				p.evil = hostile()
+			}
+			row = append(row, p)
+		}
+		return row
+	}
+	s := ktui.NewScreen(w, h)
+	rows := make([][]part, h)
+	for frame := 0; frame < 250; frame++ {
+		if n := r.Intn(9); n < 3 { // move up
+			copy(rows, rows[n:])
+			for y := h - n; y < h; y++ {
+				rows[y] = row()
+			}
+		}
+		s.Clear()
+		want := make([]*regexp.Regexp, h)
+		shown := strings.Split(tmux("capture-pane", "-p"), "\n")
+		for y := range rows {
+			if rows[y] == nil || r.Intn(3) == 0 {
+				rows[y] = row()
+			}
+			x, exp := 0, "^"
+			for i, p := range rows[y] {
+				v := s.View().Sub(x, y, p.w, 1).Paint(ktui.Style{Bg: ktui.Color(i%5/4) * ktui.Red})
+				if v.Print(0, 0, ktui.Style{}, p.text+p.evil); p.text != "" {
+					exp += p.text
+				} else {
+					exp += "[^A-Z]*?"
+				}
+				x += p.w
+			}
+			want[y] = regexp.MustCompile(exp + "[^A-Z]*$")
+		}
+		cx, cy := r.Intn(w), r.Intn(h)
+		s.View().Cursor(cx, cy)
+		out.Write(s.Render(nil))
+		for try := 0; ; try++ {
+			got := strings.Split(tmux("capture-pane", "-p", ";", "display", "-p", "#{cursor_x},#{cursor_y}"), "\n")
+			bad := ""
+			for y := range rows {
+				if !want[y].MatchString(got[y]) {
+					bad += fmt.Sprintf("row %d %+q\n got %+q\nbefore %+q\n", y, fmt.Sprint(rows[y]), got[y], shown[y])
+				}
+			}
+			if pos := fmt.Sprintf("%d,%d", cx, cy); bad == "" && got[h] == pos {
+				break
+			}
+			if try == 50 {
+				t.Fatalf("seed %d frame %d, cursor %s, want %d,%d\n%s", seed, frame, got[h], cx, cy, bad)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
 }
 
 // TestAgainstTmux plays random frames to a real terminal emulator that shares no

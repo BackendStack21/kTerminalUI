@@ -87,6 +87,11 @@ Never weaken, skip or delete a test in order to get to green.
   leave a character out of `settled` and `known`: it costs a few bytes, not a broken screen.
 - **Auto-wrap is off**, except for a moment for marks in the last column. Anything of
   uncertain width there scrolls the screen without the renderer knowing.
+- **Terminals join characters across cells.** tmux adds marks, joiners, flags and skin tones
+  to whatever is before them, even after the cursor was moved, and tmux 3.4 has room for some
+  23 bytes per cell. So text must not end in a joiner, and halves of things become U+FFFD.
+  `TestHostileText` in `bench` is what finds such things: run it dozens of times, with tmux 3.4
+  as well as the latest. It prints a seed, which `SEED=... go test -run HostileText` repeats.
 - **Cluster ids are only valid until the table is compacted.** Whatever keeps cells
   must be cleared or renumbered.
 - **Esc is ambiguous.** It may be a key, Alt, or the beginning of a sequence that arrives in

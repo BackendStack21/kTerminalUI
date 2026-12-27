@@ -40,8 +40,9 @@ const (
 // not know.
 const (
 	enterSeq   = "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2027s\x1b[?2027h\x1b[>5u"
-	leaveSeq   = restoreSeq + "\x1b[?2004l\x1b[?7h\x1b[0m\x1b[H\x1b[J\x1b[?25h\x1b[?1049l"
-	restoreSeq = "\x1b[<u\x1b[?2027l\x1b[?2027r" // what enterSeq pushed and saved
+	leaveSeq   = wipeSeq + restoreSeq + "\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
+	wipeSeq    = "\x1b[?2026l\x1b[r\x1b[0m\x1b[H\x1b[J" // so that nobody can look at the last frame
+	restoreSeq = "\x1b[<u\x1b[?2027l\x1b[?2027r"        // what enterSeq pushed and saved
 	mouseOn    = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 	mouseOff   = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
 )
@@ -86,6 +87,7 @@ type Term struct {
 	paused  bool
 	back    time.Time // when paused changed
 	ours    bool      // the settings of the terminal are, or may be, ours
+	shown   bool      // so is the screen
 	closed  bool
 }
 
@@ -173,17 +175,21 @@ func (t *Term) watch(signals <-chan os.Signal) {
 }
 
 // abandon restores the terminal as far as that is possible without waiting for it,
-// or for the goroutine that uses it.
+// or for the goroutine that uses it. t.mu must be locked.
 func (t *Term) abandon() {
 	if t.background() {
 		return
 	}
-	done := make(chan struct{})
+	done, shown := make(chan struct{}), t.shown
 	go func() {
 		defer close(done)
 		_, set := termiosRequests()
 		ioctl(t.fd, set-termiosNow, unsafe.Pointer(&t.saved))
-		syscall.Write(t.fd, []byte("\x1b[0 q"+mouseOff+leaveSeq))
+		seq := "\x1b[0 q" + mouseOff + leaveSeq
+		if !shown { // do not wipe the screen of the shell
+			seq = strings.Replace(seq, wipeSeq, "", 1)
+		}
+		syscall.Write(t.fd, []byte(seq))
 	}()
 	select {
 	case <-done:
@@ -225,7 +231,7 @@ func (t *Term) enter() error {
 	if t.raw { // we were just stopped and continued
 		t.write([]byte("\x1b[0 q" + restoreSeq)) // since enterSeq saves again
 	}
-	t.setOurs(true)
+	t.setOurs(true, false)
 	if !pasting {
 		t.dec = decoder{}
 	} else {
@@ -254,6 +260,7 @@ func (t *Term) enter() error {
 	if err := t.write([]byte(seq)); err != nil {
 		return err
 	}
+	t.setOurs(true, true)
 	t.shape = CursorDefault
 	w, h := t.W, t.H
 	t.fit()
@@ -270,9 +277,9 @@ func (t *Term) background() bool {
 	return err == nil && group > 0 && int(group) != syscall.Getpgrp()
 }
 
-func (t *Term) setOurs(on bool) {
+func (t *Term) setOurs(on, shown bool) {
 	t.mu.Lock()
-	t.ours = on
+	t.ours, t.shown = on, shown
 	t.mu.Unlock()
 }
 
@@ -282,7 +289,7 @@ func (t *Term) leave() error {
 		return nil
 	}
 	t.raw = false
-	defer t.setOurs(false)
+	defer t.setOurs(false, false)
 	seq := leaveSeq
 	if t.opt.Mouse {
 		seq = mouseOff + seq
@@ -291,6 +298,7 @@ func (t *Term) leave() error {
 		seq = "\x1b[0 q" + seq
 	}
 	err := t.write([]byte(seq))
+	t.setOurs(true, false)
 	if t.background() {
 		return err // the settings are those of another job now
 	}
