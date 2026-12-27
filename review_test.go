@@ -189,8 +189,17 @@ func TestStuckMore(t *testing.T) {
 		go func() { cmd.Wait(); close(done) }()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal(mode, "still alive")
+		case <-time.After(3 * time.Second):
+			if runtime.GOOS == "linux" {
+				t.Fatal(mode, "still alive")
+			}
+			// Elsewhere what was written has to go out before a process may
+			// end, however it does. Close the terminal.
+			syscall.Close(p.master)
+			<-done
+		}
+		if got := cmd.ProcessState.Sys().(syscall.WaitStatus); got.Signal() != syscall.SIGTERM {
+			t.Error(mode, cmd.ProcessState)
 		}
 		if runtime.GOOS == "linux" && p.termios() != before { // others take it away
 			t.Error(mode, "the terminal is still in raw mode")
