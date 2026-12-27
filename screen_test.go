@@ -23,6 +23,7 @@ type emulator struct {
 	syncDepth int
 	lo, hi    int  // scrolling region
 	old       bool // knows no emoji sequences and no recent version of Unicode
+	apart     bool // draws the emoji of a sequence one after the other
 }
 
 func newEmulator(t testing.TB, w, h int) *emulator {
@@ -50,7 +51,27 @@ func narrows(g string) bool {
 	return strings.ContainsRune(g, 0xfe0f) || r >= 0x2300 && r < 0x2e80 || r >= 0x4dc0 && r < 0x4e00 || r >= 0x1d300 && r < 0x1d380
 }
 
+// parts splits a sequence of emoji.
+func parts(g string) (list []string) {
+	for _, r := range g {
+		if r >= 0x1f000 && r < 0x20000 || list == nil {
+			list = append(list, "")
+		}
+		list[len(list)-1] += string(r)
+	}
+	return list
+}
+
 func (e *emulator) put(g string, w int) {
+	if p := parts(g); e.apart && len(p) > 1 {
+		e.put(p[0], w)
+		for _, g := range p[1:] {
+			if e.x+2 <= e.w { // others ignore it, too, when not wrapping
+				e.put(g, 2)
+			}
+		}
+		return
+	}
 	if e.old && narrows(g) {
 		w = 1
 	}
@@ -63,6 +84,9 @@ func (e *emulator) put(g string, w int) {
 	}
 	if j := i + w; j < len(e.text) && e.text[j] == "" {
 		e.text[j] = " "
+		if e.apart {
+			e.style[j] = "erased"
+		}
 	}
 	e.text[i], e.style[i] = g, e.pen()
 	if w == 2 {
@@ -217,6 +241,9 @@ func (e *emulator) check(s *Screen) {
 			}
 		case c.r >= clusterLo:
 			want = s.clusters[c.r-clusterLo]
+			if e.apart {
+				want = parts(want)[0]
+			}
 		case c.r > 0:
 			want = string(c.r)
 		}
@@ -249,7 +276,7 @@ func TestRender(t *testing.T) {
 		s := NewScreen(w, h)
 		s.Colors = Colors(r.Intn(4))
 		e := newEmulator(t, w, h)
-		e.old = seed%2 == 0
+		e.old, e.apart = seed%3 == 0, seed%3 == 1
 		for frame := 0; frame < 30; frame++ {
 			if r.Intn(4) == 0 {
 				s.Clear()

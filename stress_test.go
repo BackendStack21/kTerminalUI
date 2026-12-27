@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -411,7 +412,7 @@ func TestStuck(t *testing.T) {
 		t.Error("child:", cmd.ProcessState)
 	}
 	p.expect(leaveSeq)
-	if p.termios() == raw {
+	if runtime.GOOS == "linux" && p.termios() == raw { // others take it away
 		t.Error("the terminal is not restored")
 	}
 }

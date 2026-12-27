@@ -123,6 +123,7 @@ func FuzzScreen(f *testing.F) {
 		s := NewScreen(w, h)
 		s.Colors = Colors(tp.byte() % 4)
 		e := newEmulator(t, w, h)
+		e.old, e.apart = len(data)%3 == 1, len(data)%3 == 2
 		v := s.View()
 		for frames := 0; len(tp.b) > 0 && frames < 50; {
 			switch tp.byte() % 26 {
@@ -141,6 +142,7 @@ func FuzzScreen(f *testing.F) {
 				w, h = tp.byte()%40, tp.byte()%10
 				s.Resize(w, h)
 				e = newEmulator(t, w, h)
+				e.old, e.apart = len(data)%3 == 1, len(data)%3 == 2
 				v = s.View()
 			case 3:
 				v = s.View()

@@ -162,11 +162,13 @@ func (e *editor) replace(from, to int, s string) {
 // transpose swaps the characters around the cursor, or the last two of a line.
 func (e *editor) transpose() {
 	e.anchor = -1
-	if e.pos > 0 && e.pos == e.lineEnd() {
+	at := e.pos
+	if at > e.lineStart() && at == e.lineEnd() {
 		e.pos = e.left()
 	}
 	a, b := e.left(), e.right()
 	if a < e.lineStart() || a == e.pos || b == e.pos || e.text[b-1] == '\n' {
+		e.pos = at
 		return
 	}
 	e.replace(a, b, e.text[e.pos:b]+e.text[a:e.pos])

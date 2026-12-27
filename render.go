@@ -184,7 +184,7 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 		if x >= end && len(b)-x > 3 {
 			return append(out, "\x1b[K"...)
 		}
-		n, sure := 1, true
+		n, sure, extra := 1, true, 1
 		if x+1 < len(b) && b[x+1].r == tail {
 			n = 2
 		}
@@ -204,6 +204,7 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 			out = utf8.AppendRune(out, c.r)
 		default:
 			g := s.clusters[c.r-clusterLo]
+			extra = max(apart(g)-n, 1)
 			if r, _ := utf8.DecodeRuneInString(g); x+n == len(b) && !pictographic(r) {
 				// Without auto-wrap the cursor stays on the last column, and
 				// some terminals (tmux) then add combining characters to the
@@ -219,11 +220,11 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 		x += n
 		s.cx = x
 		if !sure {
-			// Do not rely on where the cursor is now, and if the terminal
-			// finds it wide, repair the next cell.
+			// Do not rely on where the cursor is now, and repair the next
+			// cells in case the terminal needs more of them for it.
 			s.cx = -1
-			if x < len(b) {
-				f[x].r = unknown
+			for i := x; i < min(x+extra, len(b)); i++ {
+				f[i].r = unknown
 			}
 		}
 	}
@@ -236,6 +237,18 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 func settled(r rune) bool {
 	return r < 0x900 || r >= 0x1e00 && r < 0x2190 || r >= 0x2500 && r < 0x25a0 || r >= 0x2800 && r < 0x2900 ||
 		r >= 0x2e80 && r < 0xa000 && r != 0x303f && (r < 0x4dc0 || r >= 0x4e00) || r >= 0xac00 && r < 0xd7a4 || r >= 0xff00 && r < 0xfff0
+}
+
+// apart returns the width of a cluster on terminals that do not know that the emoji
+// that it is made of belong together.
+func apart(g string) (w int) {
+	for _, r := range g {
+		if regional(r) {
+			w++ // some take two columns for each, just in case
+		}
+		w += RuneWidth(r)
+	}
+	return w
 }
 
 // plain reports whether cells are all ASCII in the current pen.

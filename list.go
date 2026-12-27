@@ -562,8 +562,8 @@ func (t *Tree) Handle(ev Event) bool {
 	}
 	var clicked *Node // going by what is on the screen
 	if _, y, ok := t.view.Hit(ev); ok && ev.Key == MouseLeft {
-		h, _ := t.List.rows(t.view.H)
-		if i := t.top + y/h; i < len(t.rows) {
+		h, fit := t.List.rows(t.view.H)
+		if i := t.top + y/h; y/h < fit && i < len(t.rows) {
 			clicked = t.rows[i].node
 		}
 	}
