@@ -24,6 +24,9 @@ const (
 	// concluding that the user pressed Esc.
 	escDelay = 50 * time.Millisecond
 
+	// pasteDelay is how long a paste may be silent before we have doubts.
+	pasteDelay = time.Second
+
 	// pauseEnd is how long signals sent during Pause may take to arrive.
 	pauseEnd = 100 * time.Millisecond
 
@@ -32,10 +35,12 @@ const (
 )
 
 // Alternate screen, no auto-wrap, bracketed paste, grapheme clustering, kitty
-// keyboard protocol levels 1 and 4. Terminals ignore what they do not know.
+// keyboard protocol levels 1 and 4. Some terminals have grapheme clustering turned
+// on by default, so save (s) and restore (r) that. Terminals ignore what they do
+// not know.
 const (
-	enterSeq = "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2027h\x1b[>5u"
-	leaveSeq = "\x1b[<u\x1b[?2027l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
+	enterSeq = "\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?2027s\x1b[?2027h\x1b[>5u"
+	leaveSeq = "\x1b[<u\x1b[?2027l\x1b[?2027r\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l"
 	mouseOn  = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 	mouseOff = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
 )
@@ -66,7 +71,7 @@ type Term struct {
 	refit  bool  // the terminal was resized
 	done   bool  // the terminal is gone or we are asked to quit
 
-	tock bool // the last event that was not input was a tick
+	turn int  // the kind of the last event that was not input
 	raw  bool // the terminal is in full-screen mode
 
 	wakeR, wakeW int
@@ -154,11 +159,33 @@ func (t *Term) watch(signals <-chan os.Signal) {
 		case time.Since(t.quit) > time.Second:
 			// The program did not react, perhaps because the terminal does
 			// not accept output. Do what the signal does by default.
-			signal.Stop(t.signals)
+			if !t.paused && !t.closed {
+				t.abandon()
+			}
+			signal.Reset(sig)
 			syscall.Kill(os.Getpid(), sig.(syscall.Signal))
 		}
 		t.wake()
 		t.mu.Unlock()
+	}
+}
+
+// abandon restores the terminal as far as that is possible without waiting for it,
+// or for the goroutine that uses it.
+func (t *Term) abandon() {
+	if t.background() {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, set := termiosRequests()
+		ioctl(t.fd, set-termiosNow, unsafe.Pointer(&t.saved))
+		syscall.Write(t.fd, []byte(mouseOff+leaveSeq))
+	}()
+	select {
+	case <-done:
+	case <-time.After(pauseEnd):
 	}
 }
 
@@ -172,7 +199,34 @@ func (t *Term) wake() {
 
 // enter puts the terminal in full-screen mode, dropping input that was not read.
 func (t *Term) enter() error {
-	t.dec = decoder{}
+	// If another job has the terminal, changing its settings would get us stopped
+	// inside of the system call, where not even a signal could make us return.
+	// So stop here instead. If that does not work there is no job control.
+	for i := 0; i < 20 && t.background(); i++ {
+		time.Sleep(pauseEnd / 2) // for signals to arrive
+		t.mu.Lock()
+		quit := !t.quit.IsZero()
+		t.mu.Unlock()
+		if quit {
+			t.done = true
+			return ErrTerminated
+		}
+		if t.background() {
+			syscall.Kill(0, syscall.SIGTTOU)
+		}
+	}
+	pasting := t.raw && t.dec.pasting
+	if t.raw { // we were just stopped and continued
+		t.write([]byte("\x1b[<u")) // enterSeq is going to push it again
+	}
+	if !pasting {
+		t.dec = decoder{}
+	} else {
+		// The end of it may be among what is dropped, but if it is not, the
+		// rest must not be taken for typing.
+		t.dec.doubt = true
+		t.stale = time.Now().Add(pasteDelay)
+	}
 	raw := t.saved
 	raw.Iflag &^= syscall.BRKINT | syscall.ICRNL | syscall.INLCR | syscall.IGNCR |
 		syscall.INPCK | syscall.ISTRIP | syscall.IXON | syscall.PARMRK
@@ -202,6 +256,13 @@ func (t *Term) enter() error {
 	return nil
 }
 
+// background reports whether another job has the terminal.
+func (t *Term) background() bool {
+	var group int32
+	err := ioctl(t.fd, syscall.TIOCGPGRP, unsafe.Pointer(&group))
+	return err == nil && group > 0 && int(group) != syscall.Getpgrp()
+}
+
 // leave restores the terminal.
 func (t *Term) leave() error {
 	if !t.raw {
@@ -216,6 +277,9 @@ func (t *Term) leave() error {
 		seq = "\x1b[0 q" + seq
 	}
 	err := t.write([]byte(seq))
+	if t.background() {
+		return err // the settings are those of another job now
+	}
 	_, set := termiosRequests()
 	if e := ioctl(t.fd, set, unsafe.Pointer(&t.saved)); e != nil && err == nil {
 		err = os.NewSyscallError("ioctl", e)
@@ -238,6 +302,7 @@ func (t *Term) Close() error {
 		return nil
 	}
 	err := t.leave()
+	t.done = true
 	t.release()
 	syscall.Close(t.fd)
 	return err
@@ -254,8 +319,18 @@ func (t *Term) release() {
 }
 
 // Pause gives the terminal back while fn runs, for example to start an editor.
-// Input that was not read yet may be lost.
+// Input that was not read yet may be lost. It returns [ErrTerminated] if the program
+// has to quit instead of coming back.
 func (t *Term) Pause(fn func()) error {
+	if t.paused {
+		fn()
+		return nil
+	}
+	// SIGQUIT makes Go programs crash. Like SIGINT it is meant for the program
+	// that has the terminal.
+	quits := make(chan os.Signal, 1)
+	signal.Notify(quits, syscall.SIGQUIT)
+	defer time.AfterFunc(pauseEnd, func() { signal.Stop(quits) })
 	t.setPaused(true)
 	defer t.setPaused(false)
 	if err := t.leave(); err != nil {
@@ -305,8 +380,12 @@ func (t *Term) Post(data any) {
 	}
 }
 
-// Flush brings the terminal up to date with what has been drawn, in one write.
+// Flush brings the terminal up to date with what has been drawn, in one write. During
+// Pause it does nothing.
 func (t *Term) Flush() error {
+	if t.paused {
+		return nil
+	}
 	t.out = t.Render(t.out[:0])
 	return t.write(t.out)
 }
@@ -322,13 +401,14 @@ func (t *Term) Copy(text string) error {
 // drawn, several are handled per frame.
 //
 // Run closes t before returning, also when draw or handle panics. It returns
-// [ErrTerminated] after an EventQuit, whatever handle says to it.
+// [ErrTerminated] after an EventQuit, whatever handle says to it. If handle closes t,
+// that is as good as returning false.
 func (t *Term) Run(draw func(v View), handle func(ev Event) bool) error {
 	defer t.Close()
 	for {
 		t.Clear()
 		draw(t.View())
-		if err := t.Flush(); err != nil {
+		if err := t.Flush(); err != nil && err != ErrTerminated { // Poll knows, too
 			return err
 		}
 		ev, ok := t.Poll(-1)
@@ -337,7 +417,7 @@ func (t *Term) Run(draw func(v View), handle func(ev Event) bool) error {
 			if ev.Kind == EventQuit {
 				return ErrTerminated
 			}
-			if !more {
+			if !more || t.closed {
 				return t.Close()
 			}
 			if time.Since(start) > frameTime {
@@ -351,7 +431,7 @@ func (t *Term) Run(draw func(v View), handle func(ev Event) bool) error {
 // if wait is negative. It reports false if there was none. Use it for programs
 // that need their own main loop instead of Run.
 func (t *Term) Poll(wait time.Duration) (Event, bool) {
-	start := time.Now()
+	start, last := time.Now(), false
 	for now := start; ; {
 		if t.done {
 			return Event{Kind: EventQuit}, true
@@ -379,31 +459,34 @@ func (t *Term) Poll(wait time.Duration) (Event, bool) {
 		if ev, ok := t.other(now); ok {
 			return ev, true
 		}
-		if left == 0 && !read {
-			return Event{}, false
+		if left == 0 {
+			if !read || last {
+				return Event{}, false
+			}
+			last = true // see whether that completes an event
 		}
 	}
 }
 
-// other returns the next event that is not input. If the program does not keep
-// up with the ticks, they alternate with the rest.
+// other returns the next event that is not input. The kinds take turns, so that a
+// program that does not keep up with one still gets the others.
 func (t *Term) other(now time.Time) (Event, bool) {
-	rest := t.refit || len(t.batch) > 0
-	if t.opt.Tick > 0 && now.Sub(t.ticked) >= t.opt.Tick && !(rest && t.tock) {
-		t.ticked, t.tock = now, true
-		return Event{Kind: EventTick}, true
-	}
-	t.tock = false
-	if t.refit {
-		t.refit = false
-		t.fit()
-		return Event{Kind: EventResize, X: t.W, Y: t.H}, true
-	}
-	if rest {
-		data := t.batch[0]
-		t.batch[0] = nil
-		t.batch = t.batch[1:]
-		return Event{Kind: EventUser, Data: data}, true
+	for i := 0; i < 3; i++ {
+		t.turn = (t.turn + 1) % 3
+		switch {
+		case t.turn == 0 && t.opt.Tick > 0 && now.Sub(t.ticked) >= t.opt.Tick:
+			t.ticked = now
+			return Event{Kind: EventTick}, true
+		case t.turn == 1 && t.refit:
+			t.refit = false
+			t.fit()
+			return Event{Kind: EventResize, X: t.W, Y: t.H}, true
+		case t.turn == 2 && len(t.batch) > 0:
+			data := t.batch[0]
+			t.batch[0] = nil
+			t.batch = t.batch[1:]
+			return Event{Kind: EventUser, Data: data}, true
+		}
 	}
 	return Event{}, false
 }
@@ -444,8 +527,18 @@ func (t *Term) wait(now time.Time, d time.Duration) (read bool) {
 		switch {
 		case n > 0:
 			read = true
+			if s := string(buf[:n]); t.dec.pasting && (s == "\x03" || s == "\x1b[99;5u") && now.Sub(t.stale) > pasteDelay {
+				// Someone presses Ctrl+C because the keyboard seems to be
+				// dead, since the terminal never ended a paste. Silence
+				// alone does not end it, or else what is pasted over a
+				// slow connection could turn into key presses.
+				t.dec.feed([]byte(pasteEnd))
+			}
 			t.dec.feed(buf[:n])
 			t.stale = time.Now().Add(escDelay)
+			if t.dec.doubt {
+				t.stale = time.Now().Add(pasteDelay)
+			}
 		case err != syscall.EINTR && err != syscall.EAGAIN:
 			t.done = true // end of file: the terminal is gone
 		}
@@ -471,13 +564,15 @@ func (t *Term) wait(now time.Time, d time.Duration) (read bool) {
 	t.mu.Unlock()
 	if resumed && !t.done {
 		// We were stopped and the shell has been using the terminal.
-		t.write([]byte("\x1b[<u"))
 		t.done = t.enter() != nil
 	}
 	return read
 }
 
 func (t *Term) write(b []byte) error {
+	if t.closed {
+		return ErrTerminated // the descriptor may be someone else's by now
+	}
 	for len(b) > 0 {
 		n, err := syscall.Write(t.fd, b)
 		if n > 0 {
@@ -486,6 +581,7 @@ func (t *Term) write(b []byte) error {
 		switch err {
 		case nil, syscall.EINTR:
 		case syscall.EIO, syscall.ENXIO:
+			t.done = true
 			return ErrTerminated
 		default:
 			return os.NewSyscallError("write", err)

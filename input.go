@@ -135,24 +135,38 @@ type decoder struct {
 	buf     []byte // buf[off:] is input yet to be decoded
 	off     int
 	pasting bool
-	scanned int // how much of buf[off:] is known not to end the paste
+	doubt   bool // the end of the paste may have been lost
+	scanned int  // how much of buf[off:] is known not to end the paste
 }
 
 const pasteEnd = "\x1b[201~"
 
 func (d *decoder) feed(b []byte) {
-	if d.off == len(d.buf) {
-		d.buf, d.off = d.buf[:0], 0
+	if d.off >= len(d.buf)-d.off {
+		d.buf, d.off = d.buf[:copy(d.buf, d.buf[d.off:])], 0
 	}
 	d.buf = append(d.buf, b...)
 }
 
 // partial reports whether undecoded input is waiting for its continuation.
-func (d *decoder) partial() bool { return !d.pasting && d.off < len(d.buf) }
+func (d *decoder) partial() bool { return d.doubt || !d.pasting && d.off < len(d.buf) }
+
+// paste returns the paste that ends after n more bytes.
+func (d *decoder) paste(n int) Event {
+	text := string(d.buf[d.off : d.off+n])
+	d.off += n
+	d.pasting, d.doubt, d.scanned = false, false, 0
+	// Terminals send the Enter key's CR for line breaks.
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	return Event{Kind: EventPaste, Text: strings.ReplaceAll(text, "\r", "\n")}
+}
 
 // next returns the next complete event. If final is set the input is not going
 // to continue, which is what tells the Esc key from an escape sequence.
 func (d *decoder) next(final bool) (Event, bool) {
+	if d.pasting && final {
+		return d.paste(len(d.buf) - d.off), true
+	}
 	for d.off < len(d.buf) {
 		b := d.buf[d.off:]
 		if d.pasting {
@@ -161,15 +175,12 @@ func (d *decoder) next(final bool) (Event, bool) {
 				d.scanned = max(0, len(b)-len(pasteEnd)+1)
 				return Event{}, false
 			}
-			text := string(b[:d.scanned+i])
-			d.off += d.scanned + i + len(pasteEnd)
-			d.pasting, d.scanned = false, 0
+			ev := d.paste(d.scanned + i)
+			d.off += len(pasteEnd)
 			if cap(d.buf) > 1<<16 && d.off == len(d.buf) {
 				d.buf, d.off = nil, 0
 			}
-			// Terminals send the Enter key's CR for line breaks.
-			text = strings.ReplaceAll(text, "\r\n", "\n")
-			return Event{Kind: EventPaste, Text: strings.ReplaceAll(text, "\r", "\n")}, true
+			return ev, true
 		}
 		ev, n := parse(b, final)
 		if n == 0 {
@@ -233,7 +244,35 @@ func parseEsc(b []byte, final bool) (Event, int) {
 	}
 	switch b[1] {
 	case 0x1b:
-		return press(KeyEsc), 1
+		if len(b) == 2 && !final {
+			return Event{}, 0
+		}
+		if len(b) == 2 || b[2] != '[' && b[2] != 'O' {
+			return press(KeyEsc), 1
+		} // else some terminals put another Esc before a sequence for Alt
+	case ']', 'P':
+		// Not Alt but a late reply to a program that ran before, if what
+		// follows looks like it. It must not be taken for typing.
+		if len(b) == 2 && !final {
+			return Event{}, 0
+		}
+		if len(b) > 2 && (b[2] >= '0' && b[2] <= '9' || b[1] == 'P' && strings.IndexByte(">!$+", b[2]) >= 0) {
+			for i := 2; i < len(b); i++ {
+				switch {
+				case b[i] == 7:
+					return Event{}, i + 1
+				case b[i] == 0x1b && i+1 < len(b):
+					if b[i+1] == '\\' {
+						i += 2
+					}
+					return Event{}, i
+				}
+			}
+			if len(b) > 1<<16 {
+				return Event{}, len(b)
+			}
+			return Event{}, 0
+		}
 	case '[':
 		if len(b) > 2 || !final {
 			return parseCSI(b)
@@ -245,8 +284,19 @@ func parseEsc(b []byte, final bool) (Event, int) {
 				return press(KeyEnter), 3
 			case c >= 'j' && c <= 'y': // application keypad
 				return press(Key(c - 0x40)), 3
+			case c >= 'a' && c <= 'd': // rxvt
+				return press(Ctrl | letterKey(c-'a'+'A')), 3
 			case letterKey(c) != 0:
 				return press(letterKey(c)), 3
+			case c == 'E': // the middle of the keypad
+				return Event{}, 3
+			case c >= '2' && c <= '8': // modifiers, from old terminals
+				if len(b) == 3 && !final {
+					return Event{}, 0
+				}
+				if len(b) > 3 && letterKey(b[3]) != 0 {
+					return csi([4]int{1, int(c - '0')}, [3]int{}, 0, b[3]), 4
+				}
 			}
 		} else if !final {
 			return Event{}, 0
@@ -307,6 +357,8 @@ func parseCSI(b []byte) (Event, int) {
 			sub++
 		case c >= '<' && c <= '?':
 			private = c
+		case c == '$' && private == 0 && p[0] > 0: // rxvt
+			return csi(p, alt, private, c), i + 1
 		case c >= 0x20 && c < 0x30: // intermediate bytes, unused by input
 		case c >= 0x40 && c < 0x7f:
 			return csi(p, alt, private, c), i + 1
@@ -338,6 +390,12 @@ func csi(p [4]int, alt [3]int, private, final byte) Event {
 		case p[0] < len(tildeKeys):
 			k = tildeKeys[p[0]]
 		}
+	case '$', '^', '@': // rxvt's way to say Shift, Ctrl or both
+		if p[0] < len(tildeKeys) && tildeKeys[p[0]] != 0 {
+			k = tildeKeys[p[0]] | map[byte]Key{'$': Shift, '^': Ctrl, '@': Ctrl | Shift}[final]
+		}
+	case 'a', 'b', 'c', 'd':
+		k = Shift | letterKey(final-'a'+'A')
 	case 'u':
 		k = codeKey(p[0])
 	case 'Z':

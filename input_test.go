@@ -41,6 +41,11 @@ var inputs = []struct{ in, want string }{
 	{"\x1b[1;5C\x1b[3;2~\x1b[1;7A\x1b[Z", "ctrl+right shift+delete ctrl+alt+up shift+tab"},
 	{"\x1b[27u\x1b[99;5u\x1b[13;2u\x1b[97;69u", "esc ctrl+c shift+enter ctrl+a"},
 	{"\x1b[97:65;2u\x1b[97;9u\x1b[57399u\x1b[57358u", "A 0"},
+	{"\x1bOa\x1bOd\x1bO2P\x1bO5Cx\x1bOE", "ctrl+up ctrl+left shift+f1 ctrl+right x"},
+	{"\x1b[3$x\x1b[7^\x1b[8@\x1b[a\x1b[c", "shift+delete x ctrl+home ctrl+shift+end shift+up shift+right"},
+	{"\x1b\x1b[A\x1b\x1bOB\x1b\x1b[3~\x1b\x1bx", "alt+up alt+down alt+delete esc alt+x"},
+	{"\x1b]11;rgb:0000/0000/0000\x1b\\a\x1b]4;1;x\ab\x1bP1$r0m\x1b\\c\x1bP>|term\x1b\\d\x1b]10;x\x1b[A", "a b c d up"},
+	{"\x1b]x\x1bPy", "alt+] x alt+P y"},
 	{"\x1b[32;2u\x1b[27;2;33~\x1b[33;2u\x1b[70;2u", "space ! ! F"},
 	{"\x1bA\x1b[97;4u\x1b[97:65;4u\x1b[97:65;6u", "alt+A alt+A alt+A ctrl+shift+a"},
 	{"\x1b<\x1b[44:60;4u\x1b[233:201;4u\x1b[9;2u", "alt+< alt+< alt+É shift+tab"},
@@ -78,6 +83,29 @@ func TestInput(t *testing.T) {
 		if s := strings.Join(got, " "); s != tc.want {
 			t.Errorf("%q byte by byte: got %s, want %s", tc.in, s, tc.want)
 		}
+	}
+}
+
+func TestBuffer(t *testing.T) {
+	var d decoder
+	d.feed([]byte("\xc3"))
+	for i := 0; i < 1000; i++ {
+		d.feed([]byte(strings.Repeat("\xa9\xc3", 2000)))
+		if n := strings.Count(decode(&d, false), "é"); n != 2000 {
+			t.Fatal("got", n)
+		}
+	}
+	if cap(d.buf) > 1<<16 {
+		t.Error("holds", cap(d.buf), "bytes that are done")
+	}
+	d = decoder{}
+	d.feed([]byte("\x1b]52;"))
+	for i := 0; i < 1000; i++ {
+		d.feed([]byte(strings.Repeat("a", 4096)))
+		decode(&d, false)
+	}
+	if cap(d.buf) > 1<<18 {
+		t.Error("holds", cap(d.buf), "bytes of a reply without an end")
 	}
 }
 

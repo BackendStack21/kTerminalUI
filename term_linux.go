@@ -13,6 +13,9 @@ const (
 	isPPC = runtime.GOARCH == "ppc64" || runtime.GOARCH == "ppc64le"
 )
 
+// termiosNow is the difference between TCSETSF and TCSETS, which does not wait.
+const termiosNow = 2
+
 func termiosRequests() (get, set uintptr) {
 	switch {
 	case isMIPS:

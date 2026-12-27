@@ -366,8 +366,13 @@ func TestOpen(t *testing.T) {
 		}
 		term.Run(func(v View) { v.Print(0, 0, Style{}, "child is up") },
 			func(ev Event) bool {
-				if ev.Key == 's' {
+				switch ev.Key {
+				case 's':
 					select {} // stuck
+				case 'z':
+					term.Suspend()
+				case 'S':
+					syscall.Kill(0, syscall.SIGSTOP)
 				}
 				return ev.Key != 'q'
 			})

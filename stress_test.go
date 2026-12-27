@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"math"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -100,7 +101,10 @@ func TestPause(t *testing.T) {
 		t.Errorf("got %q, width %d", got, term.W)
 	}
 	for i := 0; i < 300; i++ {
-		term.Pause(func() { syscall.Kill(os.Getpid(), syscall.SIGINT) })
+		term.Pause(func() {
+			syscall.Kill(os.Getpid(), syscall.SIGINT)
+			syscall.Kill(os.Getpid(), syscall.SIGQUIT)
+		})
 		if ev, ok := term.Poll(0); ok {
 			t.Fatalf("round %d: got %+v from a Ctrl+C for another program", i, ev)
 		}
@@ -131,6 +135,234 @@ func TestPause(t *testing.T) {
 	}
 }
 
+// TestNestedPause must not give the terminal back before the outer one ends.
+func TestNestedPause(t *testing.T) {
+	p := newPTY(t)
+	before := p.termios()
+	term := p.open(Options{})
+	term.Pause(func() {
+		term.Pause(func() {})
+		term.View().Print(0, 0, Style{}, "not now")
+		if err := term.Flush(); err != nil {
+			t.Error(err)
+		}
+		if p.termios() != before {
+			t.Error("not paused any more")
+		}
+	})
+	term.Close()
+	time.Sleep(20 * time.Millisecond)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := p.out.String()
+	if n, m := strings.Count(out, enterSeq), strings.Count(out, leaveSeq); n != 2 || m != 2 {
+		t.Errorf("entered %d times, left %d times", n, m)
+	}
+	if strings.Contains(out, "not now") {
+		t.Error("drew a frame while paused")
+	}
+}
+
+// TestLostPasteEnd is about terminals that do not end a paste, and about pastes
+// that something comes in between of.
+func TestLostPasteEnd(t *testing.T) {
+	keys := []string{"\x03", "\x1b[99;5u"}
+	var ptys []*pty
+	var terms []*Term
+	for _, key := range keys {
+		p := newPTY(t)
+		term := p.open(Options{})
+		ptys, terms = append(ptys, p), append(terms, term)
+		p.typed("\x1b[200~abc")
+		term.Poll(50 * time.Millisecond)
+		p.typed(key) // too early: could be part of it
+		p.typed("x")
+		if got := collect(term); got != "" {
+			t.Error("early:", got)
+		}
+	}
+	time.Sleep(pasteDelay + escDelay)
+	for i, key := range keys {
+		ptys[i].typed(key)
+		if got := collect(terms[i]); got != "paste ctrl+c" {
+			t.Error("got", got)
+		}
+	}
+	p := newPTY(t)
+	term := p.open(Options{})
+	for _, rest := range []string{"rm\r", "rm\r" + pasteEnd} {
+		p.typed("\x1b[200~abc")
+		term.Poll(50 * time.Millisecond)
+		syscall.Kill(os.Getpid(), syscall.SIGCONT)
+		if got := collect(term); got != "resize" {
+			t.Error("got", got)
+		}
+		p.typed(rest)
+		if ev := poll(t, term); ev.Kind != EventPaste || ev.Text != "abcrm\n" {
+			t.Errorf("got %+v", ev)
+		}
+		p.typed("q")
+		if got := collect(term); got != "q" {
+			t.Error("got", got)
+		}
+	}
+}
+
+// TestClosed uses a terminal after Close, when its file descriptor may belong to
+// something else.
+func TestClosed(t *testing.T) {
+	p := newPTY(t)
+	term := p.open(Options{})
+	var pipe [2]int
+	p.typed("a")
+	n := 0
+	err := term.Run(func(v View) { v.Print(0, 0, Style{}, strconv.Itoa(n)) }, func(Event) bool {
+		n++
+		term.Close()
+		syscall.Pipe(pipe[:]) // most likely to get that descriptor
+		syscall.Write(pipe[1], []byte("secret"))
+		time.Sleep(2 * frameTime)
+		return true
+	})
+	defer syscall.Close(pipe[0])
+	defer syscall.Close(pipe[1])
+	if err != nil || n != 1 {
+		t.Error(err, n)
+	}
+	if ev, ok := term.Poll(0); !ok || ev.Kind != EventQuit {
+		t.Errorf("got %+v", ev)
+	}
+	if term.Flush() != ErrTerminated || term.Copy("x") != ErrTerminated || term.Pause(func() { n++ }) != nil || n != 2 {
+		t.Error("used after Close")
+	}
+}
+
+// TestFlood asks for events with a deadline while input pours in that is not an
+// event, and while more signals come in than can be handled.
+func TestFlood(t *testing.T) {
+	p := newPTY(t)
+	term := p.open(Options{})
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	flood := func(f func()) {
+		go func() {
+			defer close(stopped)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					f()
+				}
+			}
+		}()
+	}
+	noise := []byte(strings.Repeat("\x1b[?1;2c", 100))
+	flood(func() { syscall.Write(p.master, noise) })
+	most := time.Duration(0)
+	for i := 0; i < 200; i++ {
+		start := time.Now()
+		if ev, ok := term.Poll(0); ok {
+			t.Fatalf("got %+v", ev)
+		}
+		most = max(most, time.Since(start))
+	}
+	if most > 200*time.Millisecond {
+		t.Error("Poll(0) took", most)
+	}
+	close(stop)
+	for done := false; !done; {
+		select {
+		case <-stopped:
+			done = true
+		default:
+			term.Poll(0)
+		}
+	}
+
+	stop, stopped = make(chan struct{}), make(chan struct{})
+	flood(func() { syscall.Kill(os.Getpid(), syscall.SIGWINCH); time.Sleep(time.Millisecond) })
+	term.Post(1)
+	seen := false
+	for i := 0; i < 50 && !seen; i++ {
+		seen = poll(t, term).Kind == EventUser
+		time.Sleep(3 * time.Millisecond)
+	}
+	if !seen {
+		t.Error("resizes starve posts")
+	}
+	close(stop)
+	<-stopped
+}
+
+// TestJobControl runs a program from an interactive shell.
+func TestJobControl(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip(err)
+	}
+	// For a while the shell believes that the job is still stopped (148).
+	kill := "kill %1; until wait %1; c=$?; [ $c != 148 ]; do sleep .1; done; (exit $c)"
+	for i, script := range [][]string{
+		{"z", "fg", "q"},
+		{"z", "bg", "fg", "q"},
+		{"z", kill},
+		{"S", kill},
+		{"S", "fg", "q"},
+	} {
+		script := script
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			t.Parallel()
+			p := newPTY(t)
+			tty := os.NewFile(uintptr(p.slave), "tty")
+			cmd := exec.Command(bash, "--norc", "--noprofile", "-i")
+			cmd.Env = append(os.Environ(), "KTUI_CHILD=1", "PS1=ready ")
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
+			err := cmd.Start()
+			tty.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cmd.Wait()
+			defer cmd.Process.Kill()
+			p.expect("ready ")
+			// seen waits for s to appear after what has been seen so far.
+			at := 0
+			seen := func(s string) {
+				t.Helper()
+				p.expect("yes", func(out []byte) string {
+					if i := bytes.Index(out[at:], []byte(s)); i >= 0 {
+						at += i + len(s)
+						return "yes"
+					}
+					return ""
+				})
+			}
+			p.typed(os.Args[0] + " -test.run='^TestOpen$'\n")
+			seen("child is up")
+			for _, s := range script {
+				switch s {
+				case "z", "S":
+					p.typed(s)
+					seen("Stopped")
+					seen("ready ")
+				case "q":
+					p.typed(s)
+					seen("ready ")
+				case "fg":
+					p.typed(s + "\n")
+					seen("child is up")
+				default:
+					p.typed(s + "\n")
+					seen("ready ")
+				}
+			}
+			p.typed("echo code $?\n")
+			seen("code 42") // so it ended in an orderly way
+		})
+	}
+}
+
 // TestExtremes waits for very long, and closes terminals while a frame is drawn.
 func TestExtremes(t *testing.T) {
 	p := newPTY(t)
@@ -143,14 +375,20 @@ func TestExtremes(t *testing.T) {
 		p := newPTY(t)
 		term := p.open(Options{Tick: time.Millisecond})
 		time.AfterFunc(20*time.Millisecond, p.hangUp)
-		n := 0
+		n, quits := 0, 0
 		err := term.Run(func(v View) {
 			n++
 			time.Sleep(3 * time.Millisecond)
 			v.Print(0, 0, Style{}, strconv.Itoa(n))
-		}, func(Event) bool { return true })
-		if err != ErrTerminated {
-			t.Error(err)
+		}, func(ev Event) bool {
+			if ev.Kind == EventQuit {
+				quits++
+			}
+			time.Sleep(time.Duration(i) * 3 * time.Millisecond)
+			return true
+		})
+		if err != ErrTerminated || quits != 1 {
+			t.Error(err, quits)
 		}
 	}
 }
@@ -158,6 +396,7 @@ func TestExtremes(t *testing.T) {
 // TestStuck sends SIGTERM to a program that does not react to it.
 func TestStuck(t *testing.T) {
 	p, cmd, _ := startChild(t)
+	raw := p.termios()
 	p.typed("s")
 	time.Sleep(50 * time.Millisecond)
 	for i := 0; i < 2; i++ {
@@ -171,6 +410,10 @@ func TestStuck(t *testing.T) {
 	cmd.Wait()
 	if got := cmd.ProcessState.Sys().(syscall.WaitStatus); got.Signal() != syscall.SIGTERM {
 		t.Error("child:", cmd.ProcessState)
+	}
+	p.expect(leaveSeq)
+	if p.termios() == raw {
+		t.Error("the terminal is not restored")
 	}
 }
 
