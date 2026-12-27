@@ -418,6 +418,22 @@ func TestEmojiAfterFlagIsGone(t *testing.T) {
 	}
 }
 
+func TestFlagAfterEmojiComesBack(t *testing.T) {
+	s := NewScreen(10, 1)
+	draw := func(text string) string {
+		s.Clear()
+		s.View().Print(0, 0, Style{}, text)
+		return string(s.Render(nil))
+	}
+	draw("☝🇩🇪 x") // tmux 3.4 draws the hand over the flag
+	if out := draw("a🇩🇪 x"); !strings.Contains(out, "🇩🇪") {
+		t.Errorf("%+q", out)
+	}
+	if out := draw("a🇩🇪 x"); out != "" {
+		t.Errorf("drawn again: %+q", out)
+	}
+}
+
 func TestPasteBufferIsReleased(t *testing.T) {
 	d := &decoder{}
 	d.feed([]byte("\x1b[200~" + strings.Repeat("x", 1<<20) + pasteEnd + "\x1b[A"))

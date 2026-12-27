@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"math/rand"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -39,7 +40,10 @@ func shownBy(source string) string {
 			at = []int{len(out), len(out), 0, 0, 0, 0}
 		}
 		for _, r := range out[:at[0]] {
-			if r > ' ' && r != '•' && fg != "|" {
+			if fg == "@" && strings.ContainsRune("─│┼", r) {
+				continue
+			}
+			if r > ' ' && r != '•' {
 				fmt.Fprintf(&b, "%s%c ", look, r)
 			}
 		}
@@ -55,12 +59,14 @@ func shownBy(source string) string {
 				case n == 9:
 					strike = "S"
 				case n >= 30 && n < 40:
-					fg = map[int]string{32: "H", 33: "|", 34: "C"}[n]
+					fg = map[int]string{32: "H", 33: "@", 34: "C"}[n]
 				case n >= 40:
 					bg = map[int]string{41: "L"}[n]
 				}
 			}
-			look = bold + fg + italic + bg + strike
+			if look = bold + fg + italic + bg + strike; fg == "@" {
+				look = fg // the address of a link
+			}
 		}
 		out = out[at[1]:]
 	}
@@ -101,7 +107,11 @@ func meant(t *testing.T, source string) string {
 			}
 		}
 	}
-	s, link, empty := out.String(), "", false
+	type link struct {
+		address, text string
+	}
+	var links []link // that this is in
+	s := out.String()
 	for s != "" {
 		at := markdownTag.FindStringIndex(s)
 		if at == nil {
@@ -109,7 +119,9 @@ func meant(t *testing.T, source string) string {
 		}
 		if s[:at[0]] != "" {
 			add(s[:at[0]], "")
-			empty = false
+			for i := range links {
+				links[i].text += html.UnescapeString(strings.ReplaceAll(s[:at[0]], "\n", " "))
+			}
 		}
 		tag := s[at[0]:at[1]]
 		s = s[at[1]:]
@@ -133,16 +145,25 @@ func meant(t *testing.T, source string) string {
 		case "h1", "h2", "h3", "h4", "h5", "h6":
 			depth["H"] += d
 		case "a":
-			if d < 0 && empty {
-				add(link, "")
+			if depth["L"] += d; d > 0 {
+				address, _ := url.PathUnescape(html.UnescapeString(attrs["href"]))
+				links = append(links, link{address: address})
+				break
 			}
-			depth["L"] += d
-			link, empty = attrs["href"], d > 0
+			l := links[len(links)-1]
+			if links = links[:len(links)-1]; l.text == "" {
+				add(l.address, "L")
+			} else if l.address != "" && l.address[0] != '#' && l.address != l.text && l.address != "mailto:"+l.text {
+				for _, r := range "(" + l.address + ")" {
+					if r > ' ' {
+						fmt.Fprintf(&b, "@%c ", r)
+					}
+				}
+			}
 		case "img":
 			if add(attrs["alt"], "L"); attrs["alt"] == "" {
 				add(attrs["src"], "L")
 			}
-			empty = false
 		case "ul":
 			if numbers = append(numbers, -1); d < 0 {
 				numbers = numbers[:len(numbers)-2]
@@ -168,8 +189,8 @@ func meant(t *testing.T, source string) string {
 // TestMarkdown compares with goldmark what random texts mean. N=50000 has it try that
 // many new ones.
 func TestMarkdown(t *testing.T) {
-	parts := []string{"a", "b", "c", "a\n", "b", "\t", " ", " ", "\n", "\n", "\n\n", "*", "**", "_", "__", "~~", "`", "``", "[", "](u)", "](v \"t\")", "]",
-		"- ", "+ ", "1. ", "7. ", "1. a\n", "1.\t", "-\t", "<é", ">", "<xy:c>", "<x:c>", "<a@b>", "(c)", "> ", "# ", "## ", "  ", "    ", "|", "\n\n|a|b|\n|-|-|\n|c\n\n", "\n```\n", "\\", "\n---\n", "\n===\n", "&amp;", "&", "<http://x>", ".", "(", ")", "!", "é", "漢"}
+	parts := []string{"a", "b", "c", "a\n", "b", "\t", " ", " ", "\n", "\n", "\n\n", "*", "**", "_", "__", "~~", "`", "``", "[", "](u)", "](v \"t\")", "](a)", "](b\\)&amp;)", "](<é f> 't\\'')", "](#d)", "]",
+		"- ", "+ ", "1. ", "7. ", "1. a\n", "1.\t", "-\t", "<é", ">", "<xy:c>", "<x:c>", "<a@b>", "(c)", "> ", "# ", "## ", "  ", "    ", "|", "\n\n|a|b|\n|-|-|\n|c\n\n", "\n```\n", "\\", "\n---\n", "\n===\n", "&amp;", "&", "&params;", "<http://x>", ".", "(", ")", "!", "é", "漢"}
 	n, _ := strconv.Atoi(os.Getenv("N"))
 	seed := time.Now().UnixNano()
 	if s, err := strconv.ParseInt(os.Getenv("SEED"), 10, 64); err == nil {

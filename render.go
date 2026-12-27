@@ -169,7 +169,9 @@ func (s *Screen) renderRow(out []byte, y int, b, f []cell) []byte {
 	s.drawn = 0
 	for x := 0; x < len(b); {
 		c := b[x]
-		if c == f[x] {
+		// A flag is drawn again after a change, since tmux 3.4 may have drawn an emoji
+		// that it finds wide over it.
+		if c == f[x] && (c.r < clusterLo || x == 0 || x < s.drawn || f[x-1] == b[x-1] || !s.flag(c.r)) {
 			x++
 			continue
 		}

@@ -491,6 +491,9 @@ func (p *markdown) span(sp Span) {
 	}
 }
 
+// solid returns how much of s is there whatever the width.
+func solid(s string) int { return len(s) - strings.Count(s, " ") }
+
 // flow adds text, wrapped to the room that there is.
 func (p *markdown) flow(s string, spans []Span) {
 	w := p.room()
@@ -498,15 +501,7 @@ func (p *markdown) flow(s string, spans []Span) {
 		end, resume := wrap(s[i:], w)
 		p.begin()
 		spans = p.part(s, spans, i, i+end)
-		n := 0
-		for _, c := range []byte(s[i : i+end]) {
-			if c != ' ' {
-				n++
-			}
-		}
-		if resume > end && s[i+end] == '\n' {
-			n++
-		}
+		n := solid(s[i : i+resume])
 		if i += resume; i < len(s) {
 			i += blanks(s[i:]) // rather than have rows of them
 		}
@@ -650,9 +645,9 @@ func (p *markdown) grid(table [][]string) {
 				p.out = append(p.out, strings.Repeat(" ", left)...)
 				blanks -= left
 				c.spans = p.part(c.s, c.spans, c.at, c.at+end)
+				n += solid(c.s[c.at : c.at+resume])
 				c.at += resume
 				c.at = len(c.s) - len(strings.TrimLeft(c.s[c.at:], " "))
-				n += resume
 				more = more || c.at < len(c.s)
 			}
 			p.end(n)
@@ -700,6 +695,7 @@ type markdownOpen struct{ piece, runs int }
 // inline returns the text of a paragraph as it is displayed.
 func (p *markdown) inline(s string, base Style) (string, []Span) {
 	p.pieces, p.open, p.runs = p.pieces[:0], p.open[:0], p.runs[:0]
+	linked := 0           // so many of the open brackets have a link in them, so they are none
 	var ticks map[int]int // where the last run of so many ` is
 	begin := 0
 	add := func(text string) {
@@ -715,7 +711,7 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 			i++
 			continue
 		case '\\':
-			if i+1 == len(s) || s[i+1] != '\n' && (s[i+1] >= utf8.RuneSelf || !punctuation(rune(s[i+1]))) {
+			if !escaped(s[i:]) && !strings.HasPrefix(s[i:], "\\\n") {
 				i++
 				continue
 			}
@@ -759,20 +755,10 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 			n += end + n
 			piece.text, piece.kind = code, markdownCode
 		case '&':
-			t := s[i+1 : min(i+40, len(s))]
-			end := strings.IndexFunc(t, func(r rune) bool {
-				return r != '#' && (r < '0' || r > '9') && (r|0x20 < 'a' || r|0x20 > 'z')
-			})
-			if end < 0 || t[end] != ';' {
+			if piece.text, n = entity(s[i:]); n == 0 {
 				i++
 				continue
 			}
-			t = s[i : i+1+end+1]
-			if piece.text = html.UnescapeString(t); piece.text == t {
-				i++
-				continue
-			}
-			n = len(t)
 		case '<':
 			end := strings.IndexAny(s[i+1:], "<> \n")
 			if end < 0 || s[i+1+end] != '>' || !isAddress(s[i+1:i+1+end]) {
@@ -800,6 +786,13 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 			}
 			o := p.open[len(p.open)-1]
 			p.open = p.open[:len(p.open)-1]
+			if len(p.open) < linked {
+				linked = len(p.open)
+				if p.pieces[o.piece].text == "[" {
+					i++
+					continue
+				}
+			}
 			address, size := destination(s[i+1:])
 			if size == 0 {
 				i++
@@ -816,7 +809,7 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 			piece.off[markdownLink]++
 			empty, rest := true, address // what is not in the text of the link
 			for k, c := range p.pieces[o.piece+1:] {
-				if empty = empty && c.text == ""; k > 99 || !strings.HasPrefix(rest, c.text) { // the limit keeps this fast
+				if empty = empty && c.text == "" && k < 100; k > 99 || !strings.HasPrefix(rest, c.text) { // the limit keeps this fast
 					rest = " "
 					break
 				}
@@ -828,7 +821,7 @@ func (p *markdown) inline(s string, base Style) (string, []Span) {
 				piece.text, piece.kind = " ("+address+")", markdownAddress
 			}
 			if !image {
-				p.open = p.open[:0] // a link is not in a link
+				linked = len(p.open)
 			}
 		case '*', '_', '~':
 			for i+n < len(s) && s[i+n] == c {
@@ -878,6 +871,61 @@ func isAddress(s string) bool {
 	return ok && len(scheme) > 1 && len(scheme) < 33 && scheme[0] > '9' && word(scheme, "+.-")
 }
 
+// entity returns what one like &amp; that s begins with means, and its length.
+func entity(s string) (string, int) {
+	n := 1
+	for n < min(len(s), 40) && (s[n] == '#' || s[n] >= '0' && s[n] <= '9' || s[n]|0x20 >= 'a' && s[n]|0x20 <= 'z') {
+		n++
+	}
+	if n == len(s) || s[n] != ';' {
+		return "", 0
+	}
+	s = s[:n+1]
+	t := html.UnescapeString(s)
+	if t == s || t == "\uFFFD" || len(t) > 1 && t[len(t)-1] == ';' { // the last is for &copyright;
+		return "", 0
+	}
+	return t, len(s)
+}
+
+// escaped reports whether s begins with a backslash that is not shown.
+func escaped(s string) bool {
+	return len(s) > 1 && s[0] == '\\' && s[1] < utf8.RuneSelf && punctuation(rune(s[1]))
+}
+
+// unescape returns what an address in the source means.
+func unescape(s string) string {
+	if !strings.ContainsAny(s, "\\&") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if escaped(s[i:]) {
+			i++
+		} else if s[i] == '&' {
+			if t, n := entity(s[i:]); n > 0 {
+				b.WriteString(t)
+				i += n - 1
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// index returns where one of chars is in s, unless it is escaped.
+func index(s, chars string) int {
+	for i := 0; i < len(s); i++ {
+		if escaped(s[i:]) {
+			i++
+		} else if strings.IndexByte(chars, s[i]) >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
 // destination returns the address in what comes after the text of a link, such as
 // (https://go.dev "Go"), and the length of all of it.
 func destination(s string) (address string, n int) {
@@ -893,7 +941,7 @@ func destination(s string) (address string, n int) {
 	skip()
 	begin := i
 	if i < len(s) && s[i] == '<' {
-		end := strings.IndexAny(s[i+1:], "<>\n")
+		end := index(s[i+1:], "<>\n")
 		if end < 0 || s[i+1+end] != '>' {
 			return "", 0
 		}
@@ -901,7 +949,9 @@ func destination(s string) (address string, n int) {
 		i += end + 2
 	} else {
 		for depth := 0; i < len(s) && s[i] > ' '; i++ {
-			if s[i] == '(' {
+			if escaped(s[i:]) {
+				i++
+			} else if s[i] == '(' {
 				depth++
 			} else if s[i] == ')' {
 				depth--
@@ -919,7 +969,7 @@ func destination(s string) (address string, n int) {
 		if last == '(' {
 			ends, last = "()", ')'
 		}
-		k := strings.IndexAny(s[i+1:], ends)
+		k := index(s[i+1:], ends)
 		if k < 0 || s[i+1+k] != last {
 			return "", 0
 		}
@@ -929,7 +979,7 @@ func destination(s string) (address string, n int) {
 	if i == len(s) || s[i] != ')' {
 		return "", 0
 	}
-	return address, i + 1
+	return unescape(address), i + 1
 }
 
 func punctuation(r rune) bool { return unicode.IsPunct(r) || unicode.IsSymbol(r) }

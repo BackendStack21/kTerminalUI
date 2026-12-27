@@ -68,6 +68,10 @@ func TestMarkdown(t *testing.T) {
 		{"indented after a table", 20, "a|b\n-|-\n    ```\n    # x\n\n**y**", []string{"b{a}  d{ │ }b{b}", "d{────┼──}", "```", "# x", "", "b{y}"}},
 		{"runs of blanks", 12, "a" + strings.Repeat(" ", 99) + "b  c `d  e" + strings.Repeat(" ", 99) + "f`", []string{"a           ", "b  c c{d  e   }", "c{f}"}},
 		{"blanks in cells", 20, "a|b\n-|-\nc" + strings.Repeat(" ", 99) + "d|e", []string{"b{a}               d{ │ }b{b}", "d{─────────────────┼──}", "c               d{ │ }e", "d               d{ │ }"}},
+		{"escaped addresses", 100, `[wiki](https://en.wikipedia.org/wiki/Go_\(game\)) [a](b\)c) [http://a/?b&amp;c](http://a/?b&amp;c) [c](d "t\"u") [e](<f\>g>) [h](i (t\)u)) [j](k\l\\)`, []string{"u{wiki}d{ (https://en.wikipedia.org/wiki/Go_(game))} u{a}d{ (b)c)} u{http://a/?b&c} u{c}d{ (d)} u{e}d{ (f>g)} u{h}d{ (i)} u{j}d{ (k\\l\\)}"}},
+		{"not entities", 60, "f(&params;) &copyright; &notify; &semi;&#59;&lt;&ngE; &; &#x; &\\&amp;", []string{"f(&params;) &copyright; &notify; ;;<≧̸ &; &#x; &&amp;"}},
+		{"links in images", 60, "![a [b](c) d](e) [x [y](z) w](v) [![i](j) k](l)", []string{"u{a b}du{ (c)}u{ d} [x u{y}d{ (z)} w](v) u{i k}d{ (l)}"}},
+		{"images in images", 60, strings.Repeat("![", 102) + "a" + strings.Repeat("](u)", 102), []string{"u{a}"}},
 		{"empty items", 20, "-\n- a\n-\n\n  b", []string{"• ", "• a", "• ", "", "b"}},
 		{"not a list", 20, "a\n2. b\n-c", []string{"a 2. b -c"}},
 		{"quote", 12, "> a\nb\n>\n> > c dddd eeee\n\n> f", []string{"d{│ }a b", "d{│ }", "d{│ │ }c dddd", "d{│ │ }eeee", "", "d{│ }f"}},
@@ -206,7 +210,7 @@ func TestMarkdownBombs(t *testing.T) {
 
 func TestMarkdownResize(t *testing.T) {
 	var m Markdown
-	text := strings.Repeat("\\\n", 50) + "a" + strings.Repeat(" ", 999) + "b\n" + strings.Repeat("c\n\n", 50)
+	text := "|a|b|\n|-|-|\n|" + strings.Repeat("c    ", 99) + "|" + strings.Repeat("d ", 99) + "|\n\n" + strings.Repeat("\\\n", 50) + "a" + strings.Repeat(" ", 999) + "b\n" + strings.Repeat("c\n\n", 50)
 	wide, narrow := NewScreen(40, 5), NewScreen(15, 5)
 	m.Draw(wide.View(), text)
 	for top := 0; top < m.Lines()-5; top++ {

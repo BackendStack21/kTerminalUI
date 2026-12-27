@@ -1,0 +1,4 @@
+go test fuzz v1
+byte('\x1b')
+byte('\x15')
+string("--\t\t\t\t\t\t\t\t-b\n|-\na\nb\n-\nb\n-\n\n-\na")
