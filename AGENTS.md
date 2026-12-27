@@ -130,9 +130,9 @@ Exported names are a promise. Do not rename or remove any without saying so in t
 
 ## The landing page
 
-`docs/` is served by GitHub Pages at [ktui.21no.de](https://ktui.21no.de). **Do not edit
-`index.html`, `llms.txt`, `llms-full.txt`, `sitemap.xml`, `robots.txt` or `icon.svg` there.**
-They are written by `go run ./internal/site`, and `TestUpToDate` fails if they are stale.
+`docs/` is published by Cloudflare as it is, without a build, at
+[ktui.21no.de](https://ktui.21no.de). **Do not edit `index.html`, `llms.txt`,
+`llms-full.txt`, `sitemap.xml`, `robots.txt` or `icon.svg` there.** They are written by `go run ./internal/site`, and `TestUpToDate` fails if they are stale.
 
 | To change | Edit |
 |---|---|
@@ -157,7 +157,7 @@ go run ./internal/site -card | node internal/site/card.js   # needs Playwright
   table, never from the text of the page.
 - Look at it before you push: wide and narrow (390 px), light and dark, and with reduced motion.
   Nothing may scroll sideways.
-- `CNAME` and `.nojekyll` are needed for hosting.
+- Everything in `docs/` is public, so nothing else belongs there.
 
 ## Measuring
 
