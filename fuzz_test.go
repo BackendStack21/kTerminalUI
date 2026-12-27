@@ -100,6 +100,9 @@ func checkBuffer(t *testing.T, s *Screen) {
 			_, _, w = next(s.clusters[c.r-clusterLo])
 		case c.r > 0:
 			w = RuneWidth(c.r)
+			if r, _, _ := next(string(c.r)); r != c.r {
+				t.Fatalf("cell %d: %q is not what text would show", i, c.r)
+			}
 			if c.r <= ' ' || c.r >= 0x7f && c.r < 0xa0 || !utf8.ValidRune(c.r) {
 				t.Fatalf("cell %d: unsafe rune %#x", i, c.r)
 			}

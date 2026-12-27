@@ -219,10 +219,10 @@ func (s *Screen) intern(g string) rune {
 	if s.ids == nil {
 		s.ids = make(map[string]rune)
 	}
-	g = strings.Clone(g)
+	own := strings.Clone(g) // not g, or else the compiler would allocate each string that is printed
 	id := clusterLo + rune(len(s.clusters))
-	s.clusters = append(s.clusters, g)
-	s.ids[g] = id
+	s.clusters = append(s.clusters, own)
+	s.ids[own] = id
 	return id
 }
 

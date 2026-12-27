@@ -1,6 +1,6 @@
 # ktui
 
-> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 6,072 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
+> A terminal UI (TUI) library for Go with zero dependencies: 16 components for full-screen programs on Linux and macOS, in 6,079 lines. The module is github.com/BackendStack21/kTerminalUI, the package is ktui.
 
 Install: `go get github.com/BackendStack21/kTerminalUI`
 
@@ -67,7 +67,7 @@ func main() {
 - [List](https://ktui.21no.de/#c-list): Draws only the rows that are visible, so a million of them cost as much as ten. Pass the number of rows and a function that draws row i on the view that it gets, always at y = 0. `Cursor` is the selected row. There is no slice of items to keep in sync.
 - [Picker](https://ktui.21no.de/#c-picker): A list with a title, a fuzzy filter and a count. The only widget that is told about its data: call `Update` before the first `Draw` and after every change of the items. `Index()` is the item under the cursor in your order, not that of the matches, or -1. Do not treat letters as commands while `Typing`.
 - [Table](https://ktui.21no.de/#c-table): A cell is a view, so it can hold anything that can be drawn. Embeds `List`, so `Cursor`, `Sel` and `Handle` are there. Cells are views: draw a `Gauge` or `Spark` in one if you like. `Right` aligns the title only; use `PrintRight` in the cell.
-- [Tree](https://ktui.21no.de/#c-tree): Nodes that open and close. The cursor stays on its node when others come and go. Keep the same `*Node` pointers between frames, since the cursor and `Open` belong to them. Load children lazily by setting `Kids` when a node is opened.
+- [Tree](https://ktui.21no.de/#c-tree): Nodes that open and close. The cursor stays on its node when others come and go. Keep the same `*Node` pointers between frames, since the cursor and `Open` belong to them. A node without `Kids` cannot be opened, so to load them lazily give it a placeholder, and replace that once `Open` is true after `Handle`.
 - [FilePicker](https://ktui.21no.de/#c-filepicker): Walks through directories and picks a file, or a directory. Anything else is dimmed. After `Handle`, look at `Picked` and set it to "" again. `Ext` includes the dot. `Path()` is the entry under the cursor.
 - [Progress](https://ktui.21no.de/#c-progress): Eight steps per column, with a gradient if you like. Set Smooth and it glides to new values. The fraction, from 0 to 1, is an argument of `Draw`. `Smooth` needs `Options.Tick`.
 - [Gauge, Spark](https://ktui.21no.de/#c-gauge): Charts for a corner of the screen. They are methods of a view, as are Box, Text and Scrollbar. Methods of `View`: cut the view to the size that you want first. `Spark` takes all data and shows the most recent of it.

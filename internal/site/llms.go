@@ -17,7 +17,7 @@ var hints = map[string]string{
 	"list":       "Pass the number of rows and a function that draws row i on the view that it gets, always at y = 0. `Cursor` is the selected row. There is no slice of items to keep in sync.",
 	"picker":     "The only widget that is told about its data: call `Update` before the first `Draw` and after every change of the items. `Index()` is the item under the cursor in your order, not that of the matches, or -1. Do not treat letters as commands while `Typing`.",
 	"table":      "Embeds `List`, so `Cursor`, `Sel` and `Handle` are there. Cells are views: draw a `Gauge` or `Spark` in one if you like. `Right` aligns the title only; use `PrintRight` in the cell.",
-	"tree":       "Keep the same `*Node` pointers between frames, since the cursor and `Open` belong to them. Load children lazily by setting `Kids` when a node is opened.",
+	"tree":       "Keep the same `*Node` pointers between frames, since the cursor and `Open` belong to them. A node without `Kids` cannot be opened, so to load them lazily give it a placeholder, and replace that once `Open` is true after `Handle`.",
 	"filepicker": "After `Handle`, look at `Picked` and set it to \"\" again. `Ext` includes the dot. `Path()` is the entry under the cursor.",
 	"progress":   "The fraction, from 0 to 1, is an argument of `Draw`. `Smooth` needs `Options.Tick`.",
 	"gauge":      "Methods of `View`: cut the view to the size that you want first. `Spark` takes all data and shows the most recent of it.",

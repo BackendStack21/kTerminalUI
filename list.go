@@ -749,12 +749,13 @@ func (f *FilePicker) Draw(v View) {
 }
 
 // reveal puts U+FFFD in place of invisible characters. Names of files may come from
-// anyone, and different ones should not look the same.
+// anyone, and different ones should not look the same. Spaces of any kind remain, since
+// macOS and Japanese keyboards put them in names.
 func reveal(name string) string {
 	last := rune(0) // that is visible
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r < ' ':
+		case r < ' ', looksBlank(r):
 		case RuneWidth(r) > 0:
 			last = r
 			return r

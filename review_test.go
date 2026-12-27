@@ -453,7 +453,7 @@ func TestMatchInsideOfCharacter(t *testing.T) {
 
 func TestFilesDoNotLookAlike(t *testing.T) {
 	seen := map[string]string{}
-	for _, name := range []string{"a", "a\r", "a b", "a\nb", "a    b", "a  b"} {
+	for _, name := range []string{"a", "a\r", "a b", "a\nb", "a    b", "a  b", "x y", "x\u2800y"} {
 		s := NewScreen(20, 1)
 		s.View().Print(0, 0, Style{}, reveal(name)+"|")
 		if other, ok := seen[s.String()]; ok {
@@ -477,6 +477,36 @@ func TestParentOfLink(t *testing.T) {
 	f := FilePicker{Dir: dir + "/work/link/.."}
 	if _, err := os.Lstat(f.Path()); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestSetHalfOfFlag(t *testing.T) {
+	s := NewScreen(3, 1)
+	for x, r := range []rune("🇩🇪│") {
+		s.View().Set(x, 0, Style{}, r)
+	}
+	if out := string(s.Render(nil)); s.String() != "��│\n" || strings.Contains(out, "🇩") {
+		t.Errorf("%q", out)
+	}
+}
+
+func TestSetIsPrint(t *testing.T) {
+	for r := rune(0); r <= utf8.MaxRune; r++ {
+		if got, _, w := next(string(r)); single(r) && (got != r || w != 1) {
+			t.Errorf("%U is %U with width %d in text", r, got, w)
+		}
+	}
+}
+
+func TestPrintFitStopsAtTheEdge(t *testing.T) {
+	v := NewScreen(80, 1).View()
+	text := strings.Repeat("é", 1<<20)
+	start := time.Now()
+	for i := 0; i < 100; i++ {
+		v.PrintFit(0, 0, Style{}, text)
+	}
+	if d := time.Since(start); d > time.Second/4 { // it was half a second and more
+		t.Errorf("took %v", d)
 	}
 }
 

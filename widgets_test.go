@@ -180,7 +180,7 @@ func TestNoAllocs(t *testing.T) {
 	tb := Table{Cols: []Column{{Title: "A"}, {Title: "B", Width: 20}}}
 	out := make([]byte, 0, 1<<16)
 	i := 0
-	secret, long := Input{Mask: '•', Text: "secret"}, TextArea{Text: strings.Repeat("some 世界 text\n", 99), Numbers: true}
+	secret, empty, long := Input{Mask: '•', Text: "secret"}, Input{Mask: '•', Hint: "password"}, TextArea{Text: strings.Repeat("some 世界 text\n", 99), Numbers: true}
 	picker, files, pager := Picker{}, FilePicker{Dir: "testdata/fuzz"}, Pager{Page: 1234}
 	picker.Update(5000, func(i int) string { return "item 世界" })
 	picker.Filter.Set("im")
@@ -195,6 +195,8 @@ func TestNoAllocs(t *testing.T) {
 		files.Draw(in.CutBottom(5))
 		pager.Draw(in.CutBottom(1))
 		secret.Draw(in.CutBottom(1), false)
+		empty.Draw(in.CutBottom(1), true)
+		in.Set(0, 0, Style{}, '世')
 		long.Draw(in.CutBottom(9), true)
 		in.CutBottom(1).Gauge(Style{}, float64(i%10)/10)
 		tb.Move(1)

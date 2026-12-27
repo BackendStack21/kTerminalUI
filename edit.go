@@ -323,6 +323,9 @@ func (in *Input) masked(s string) string {
 		_, k, _ := next(s[i:])
 		i += k
 	}
+	if n == 0 {
+		return ""
+	}
 	dot, size := utf8.DecodeRuneInString(in.dots)
 	if size == 0 || len(in.dots) < n*size || dot != in.Mask {
 		in.dots = strings.Repeat(string(in.Mask), n)

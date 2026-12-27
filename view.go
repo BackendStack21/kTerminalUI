@@ -121,7 +121,7 @@ func (v View) Set(x, y int, st Style, r rune) {
 
 // single reports whether r is visible, harmless and one column wide.
 func single(r rune) bool {
-	return r > ' ' && r < 0x7f || r >= 0xa0 && utf8.ValidRune(r) && RuneWidth(r) == 1
+	return r > ' ' && r < 0x7f || r >= 0xa0 && utf8.ValidRune(r) && !regional(r) && RuneWidth(r) == 1
 }
 
 // Print draws s on row y starting at column x, which may be negative, and
@@ -235,7 +235,7 @@ func asciiPrefix(s string) int {
 // PrintFit is like Print, but if s does not fit it ends in an ellipsis.
 func (v View) PrintFit(x, y int, st Style, s string) int {
 	end := v.Print(x, y, st, s)
-	if end < v.W || x >= v.W || x+Width(s) <= v.W {
+	if end < v.W || x >= v.W || offset(s, v.W-x) == len(s) {
 		return end
 	}
 	v.Set(v.W-1, y, st, '…')
