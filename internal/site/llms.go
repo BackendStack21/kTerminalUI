@@ -53,7 +53,7 @@ type part struct {
 // llms returns the short and the long guide for coding agents. See llmstxt.org.
 func (a *api) llms(program string, components []part, lines string) (short, long string, err error) {
 	var b strings.Builder
-	fmt.Fprintf(&b, `# ktui
+	fmt.Fprintf(&b, `# kTerminalUI
 
 > A terminal UI (TUI) library for Go with zero dependencies: %d components for full-screen programs on Linux and macOS, in %s lines. The module is %s, the package is ktui.
 

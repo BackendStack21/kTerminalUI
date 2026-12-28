@@ -55,15 +55,11 @@
   }, { rootMargin: "-30% 0px -69% 0px" });
   document.querySelectorAll(".component").forEach((c) => spy.observe(c));
 
-  // On a phone the documentation would be most of a very long page, so it waits for a tap.
-  if (matchMedia("(max-width: 40rem)").matches) {
-    for (const d of document.querySelectorAll(".component > .api")) d.open = false;
-    if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
-  }
-
   // Not all browsers open what a link leads into.
   const reveal = () => {
-    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    let id = "";
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+    const target = id && document.getElementById(id);
     const closed = target?.closest("details:not([open])");
     if (closed) {
       closed.open = true;
@@ -72,6 +68,17 @@
   };
   addEventListener("hashchange", reveal);
   reveal();
+
+  // Keep component API documentation printable even though it starts collapsed on screen.
+  let reopened = [];
+  addEventListener("beforeprint", () => {
+    reopened = [...document.querySelectorAll(".component > .api:not([open])")];
+    for (const d of reopened) d.open = true;
+  });
+  addEventListener("afterprint", () => {
+    for (const d of reopened) d.open = false;
+    reopened = [];
+  });
 
   for (const b of document.querySelectorAll("[data-copy]")) {
     b.onclick = async () => {

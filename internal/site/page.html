@@ -7,7 +7,7 @@
 <meta name="description" content="{{.About}}">
 <link rel="canonical" href="{{.Site}}">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="ktui">
+<meta property="og:site_name" content="kTerminalUI">
 <meta property="og:title" content="{{.Title}}">
 <meta property="og:description" content="{{.About}}">
 <meta property="og:url" content="{{.Site}}">
@@ -15,12 +15,12 @@
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Terminal UI for Go, zero dependencies. A process monitor drawn with ktui, with charts and a table.">
+<meta property="og:image:alt" content="Terminal UI for Go, zero dependencies. A process monitor drawn with kTerminalUI, with charts and a table.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{.Title}}">
 <meta name="twitter:description" content="{{.About}}">
 <meta name="twitter:image" content="{{.Site}}card.png">
-<meta name="twitter:image:alt" content="Terminal UI for Go, zero dependencies. A process monitor drawn with ktui, with charts and a table.">
+<meta name="twitter:image:alt" content="Terminal UI for Go, zero dependencies. A process monitor drawn with kTerminalUI, with charts and a table.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.png">
@@ -32,7 +32,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
-  <a class="logo" href="#top"><i></i>ktui</a>
+  <a class="logo" href="#top"><i></i>kTerminalUI</a>
   <nav aria-label="Page">
     <a href="#numbers">Numbers</a>
     <a href="#audit">Audit</a>
@@ -46,39 +46,35 @@
 <section class="hero" id="top">
   <div class="top">
     <div class="pitch">
-      <h1><span>Terminal UI for Go.</span> <span>Zero dependencies.</span> <span>{{num .Source.Lines}} lines to read.</span> <span>{{with index .Bench.Times 2}}{{(index .Bars 0).Value}}{{end}} a frame.</span></h1>
-      <p class="lead">ktui is a TUI library: sixteen components for full-screen programs on Linux and macOS.</p>
+      <h1><span>Terminal UI for Go.</span> <span>Zero dependencies.</span></h1>
+      <p class="lead">Sixteen components for full-screen programs on Linux and macOS.</p>
       <div class="cmd"><code>go get github.com/<wbr>BackendStack21/<wbr>kTerminalUI</code><button type="button" data-copy="go get github.com/BackendStack21/kTerminalUI" hidden>Copy</button></div>
     </div>
     {{.Monitor.Preview}}
   </div>
   <div class="claims">
-    <div>
+    <div class="claim">
       <h2>Nothing comes with it</h2>
-      <p>No modules and no cgo, only Go and its standard library. <code>go list -m all</code> prints one line, ktui itself. Modules that each library pulls in:</p>
-      {{with .Bench.Mods}}<dl class="bars">{{range .Bars}}<div><dt>{{.Name}}</dt><dd><i style="width:{{printf "%.1f" .Own}}%"></i><span>{{.Value}}</span></dd></div>{{end}}</dl>{{end}}
+      {{with .Bench.Mods}}<p class="stat"><strong>{{(index .Bars 0).Value}}</strong> <span>external modules</span></p>{{end}}
+      <p>No third-party modules and no cgo, only Go and its standard library. <code>go list -m all</code> in this repo prints one line, kTerminalUI itself — nothing transitive to audit or compromise.</p>
     </div>
-    <div>
+    <div class="claim">
       <h2>Small enough to audit</h2>
-      <p>The map below shows all of it, with every use of <code>unsafe</code> marked. <a href="#audit">Commands to run and lines to check</a> are listed further down. Lines of source:</p>
-      <dl class="bars facts"><div><dt>The library</dt><dd>{{num .Source.Lines}}</dd></div><div><dt>Using unsafe</dt><dd>{{.Source.Unsafe}}</dd></div><div><dt>Its tests</dt><dd>over {{num .Source.Tests}}</dd></div></dl>
+      <p class="stat"><strong>{{num .Source.Lines}}</strong> <span>lines of source</span></p>
+      <p>{{.Source.Unsafe}} lines of <code>unsafe</code>, over {{num .Source.Tests}} lines of tests, and {{len .Source.Fuzz}} fuzz targets. <a href="#audit">Commands to run and lines to check</a> are listed below.</p>
     </div>
-    <div>
+    <div class="claim">
       <h2>Fast enough to redraw it all</h2>
-      <p>Every frame is drawn from scratch, and ktui allocates no memory for it. <a href="#numbers">Time to draw 120 by 40 cells</a> when everything on them changes:</p>
-      {{with index .Bench.Times 2}}<dl class="bars">{{range .Bars}}<div><dt>{{.Name}}</dt><dd><i style="width:{{printf "%.1f" .Own}}%"></i><span>{{.Value}}</span></dd></div>{{end}}</dl>{{end}}
+      {{with index .Bench.Times 2}}<p class="stat"><strong>{{(index .Bars 0).Value}}</strong> <span>full redraw</span></p>{{end}}
+      <p>Every frame is drawn from scratch, without allocating on the benchmarked screen. <a href="#numbers">See timings, allocations and wire bytes</a>.</p>
     </div>
   </div>
-  <figure class="map">
-    <figcaption><span>The whole library. One stroke is one line of source:</span> <span class="k code">code</span> <span class="k comment">comment</span> <span class="k unsafe">uses unsafe</span></figcaption>
-    <ul>{{range .Source.Files}}<li><a href="{{$.Link}}{{.Name}}"><span>{{.Name}} <small>{{.Lines}}</small></span>{{.Map}}</a></li>{{end}}</ul>
-  </figure>
 </section>
 
 <section class="start" id="start">
-  <div>
+  <div class="start-copy">
     <h2>Two functions make a program</h2>
-    <p>One draws the whole screen from the current state. The other changes the state when something happens. Only what differs from the last frame is sent to the terminal.</p>
+    <p class="lead">One draws the whole screen from the current state. The other changes the state when something happens. Only what differs from the last frame is sent to the terminal.</p>
     {{.Counter.Preview}}
   </div>
   <div class="codebox"><pre>{{.Counter.Code}}</pre></div>
@@ -87,17 +83,21 @@
 <section id="numbers">
   <h2>Numbers</h2>
   <p class="lead">{{.Bench.About}}</p>
-  <div class="scenes">{{range .Bench.Times}}<div><h3>{{.What}}</h3><dl class="bars">{{range .Bars}}<div><dt>{{.Name}}</dt><dd><i style="width:{{printf "%.1f" .Percent}}%"></i><span>{{.Value}}</span></dd></div>{{end}}</dl></div>{{end}}</div>
-  <div class="wide"><table class="results"><thead><tr><td></td>{{range .Bench.Heads}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
+  <div class="scenes">{{range .Bench.Times}}<div class="scene"><h3>{{.What}}</h3><dl class="bars">{{range .Bars}}<div><dt>{{.Name}}</dt><dd><i style="width:{{printf "%.1f" .Percent}}%"></i><span>{{.Value}}</span></dd></div>{{end}}</dl></div>{{end}}</div>
+  <div class="wide table-panel"><table class="results"><thead><tr><td></td>{{range .Bench.Heads}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
   {{range $n, $r := .Bench.Rows}}{{if .Kind}}{{if $n}}</tbody>{{end}}<tbody>{{if gt .Span 1}}<tr><th scope="rowgroup" colspan="{{len $.Bench.Heads | inc}}">{{.Kind}}</th></tr>
   {{end}}{{end}}<tr><th scope="row">{{.What}}</th>{{range $i, $c := .Cells}}<td{{if index $r.Best $i}} class="best"{{end}}>{{$c}}</td>{{end}}</tr>
   {{end}}</tbody></table></div>
-  <p>Bubble Tea is measured at its renderer, fed with hand-written escape sequences. Both of the others do things that ktui does not, such as running on Windows. Repeat it with <code>cd bench &amp;&amp; go test -bench .</code></p>
+  <p class="note">Bubble Tea is measured at its renderer, fed with hand-written escape sequences. Both of the others do things that kTerminalUI does not, such as running on Windows. Repeat it with <code>cd bench &amp;&amp; go test -bench .</code></p>
 </section>
 
 <section id="audit">
   <h2>Audit it yourself</h2>
   <p class="lead">You do not have to take this page’s word for it. These are the lines to read and the commands to run.</p>
+  <figure class="map">
+    <figcaption><span>The whole library. One stroke is one line of source:</span> <span class="k">code</span> <span class="k comment">comment</span> <span class="k unsafe">uses unsafe</span></figcaption>
+    <ul>{{range .Source.Files}}<li><a href="{{$.Link}}{{.Name}}"><span>{{.Name}} <small>{{.Lines}}</small></span>{{.Map}}</a></li>{{end}}</ul>
+  </figure>
   <div class="audit">
     <div>
       <h3>What there is to read</h3>
@@ -108,10 +108,10 @@
     <div>
       <h3>Where to look closely</h3>
       <p>Lines that use <code>unsafe</code>, for system calls and for comparing rows:</p>
-      <ul class="lines">{{range .Source.Files}}{{$n := .Name}}{{range .Unsafe}}<li><a href="{{$.Link}}{{$n}}#L{{.}}">{{$n}}:{{.}}</a></li>{{end}}{{end}}</ul>
+      <ul class="chips">{{range .Source.Files}}{{$n := .Name}}{{range .Unsafe}}<li><a class="chip" href="{{$.Link}}{{$n}}#L{{.}}">{{$n}}:{{.}}</a></li>{{end}}{{end}}</ul>
       <p>Imports, all from the standard library. There is no <code>net</code>, no <code>os/exec</code> and no <code>reflect</code> among them:</p>
-      <p class="imports">{{range $i, $p := .Source.Imports}}{{if $i}}, {{end}}<a href="https://pkg.go.dev/{{$p}}">{{$p}}</a>{{end}}</p>
-      <p>Untrusted text is safe to print. Control characters and invisible direction marks never reach the terminal.</p>
+      <ul class="chips muted">{{range .Source.Imports}}<li><a class="chip" href="https://pkg.go.dev/{{.}}">{{.}}</a></li>{{end}}</ul>
+      <p class="note">Untrusted text is safe to print. Control characters and invisible direction marks never reach the terminal.</p>
     </div>
     <div>
       <h3>How to check</h3>
@@ -119,7 +119,7 @@
         <dt><code>go list -m all</code></dt><dd>prints one line, the module itself.</dd>
         <dt><code>go test -race .</code></dt><dd>runs over {{num .Source.Tests}} lines of tests, on an emulated terminal and on real pseudo-terminals.</dd>
         <dt><code>go test -fuzz FuzzScreen</code></dt><dd>is one of {{len .Source.Fuzz}} fuzz targets. It compares random frames cell by cell with a strict terminal emulator.</dd>
-        <dt><code>cd bench &amp;&amp; go test .</code></dt><dd>does the same with tmux, which shares no code with ktui.</dd>
+        <dt><code>cd bench &amp;&amp; go test .</code></dt><dd>does the same with tmux, which shares no code with kTerminalUI.</dd>
         <dt><code>go run ./internal/site</code></dt><dd>makes this page again.</dd>
       </dl>
     </div>
@@ -138,22 +138,25 @@
     <p class="intro">{{.Intro}}</p>
     <div class="pair">{{.Preview}}
     <div class="codebox"><pre>{{.Code}}</pre></div></div>
-    <details class="api" open><summary>API of {{.Title}}</summary><div>{{.API}}</div></details>
+    <details class="api"><summary>API of {{.Title}}</summary><div>{{.API}}</div></details>
   </section>
 {{end}}</div></div></section>
 
 <section id="reference">
   <h2>Reference</h2>
   <p class="lead">Everything else that the package exports, from the comments in the source.</p>
+  <div class="ref-list">
   {{range .Rest}}<details class="api"><summary>{{.Title}}</summary><div>{{.API}}</div></details>
   {{end}}
+  </div>
 </section>
 </main>
 
 <footer>
-  <p>ktui is free software under the <a href="{{.Link}}LICENSE">MIT license</a>, by <a href="https://21no.de">21no.de</a>. For Linux and macOS, Go 1.21 or later. Not included: Windows, inline mode, right-to-left text.</p>
-  <p>For coding agents: <a href="llms.txt">llms.txt</a>, and <a href="llms-full.txt">all of the API as text</a>.</p>
-  <p>Set in Space Grotesk, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+  <div class="foot">
+    <p>kTerminalUI is free software under the <a href="{{.Link}}LICENSE">MIT license</a>, by <a href="https://21no.de">21no.de</a>. For Linux and macOS, Go 1.21 or later. Not included: Windows, inline mode, right-to-left text.</p>
+    <p>For coding agents: <a href="llms.txt">llms.txt</a>, and <a href="llms-full.txt">all of the API as text</a>. Set in Space Grotesk, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+  </div>
 </footer>
 <script type="application/ld+json">{{.LD}}</script>
 <script type="application/json" id="movies">{{.Movies}}</script>

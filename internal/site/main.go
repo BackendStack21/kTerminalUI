@@ -155,9 +155,9 @@ func build(dir string) (map[string]string, error) {
 	about := fmt.Sprintf("A terminal UI (TUI) library for Go with zero dependencies: %d components such as inputs, tables, trees and fuzzy pickers, in %s lines. For Linux and macOS.",
 		len(parts), commas(strconv.Itoa(src.Lines)))
 	ld, err := json.Marshal(map[string]any{
-		"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "ktui", "alternateName": "kTerminalUI", "description": about,
+		"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "kTerminalUI", "description": about,
 		"url": site, "image": site + "card.png", "codeRepository": "https://" + module, "license": "https://opensource.org/license/mit",
-		"programmingLanguage": "Go", "runtimePlatform": []string{"Linux", "macOS"}, "keywords": "Go, Golang, TUI, terminal, user interface, zero dependencies",
+		"programmingLanguage": "Go", "runtimePlatform": []string{"Linux", "macOS"}, "keywords": "kTerminalUI, Go, Golang, TUI, terminal, user interface, zero dependencies",
 		"author": map[string]string{"@type": "Organization", "name": "21no.de", "url": "https://21no.de"},
 	})
 	if err != nil {
@@ -183,7 +183,7 @@ func build(dir string) (map[string]string, error) {
 	err = template.Must(template.New("").Funcs(funcs).Parse(page)).Execute(&b, map[string]any{
 		"Style": style, "Player": player, "Movies": strings.ReplaceAll(string(data), "</", `<\/`),
 		"Monitor": sections[0], "Counter": sections[1], "Sections": sections[2:], "Rest": rest, "Source": src, "Bench": bench,
-		"Link": source, "Site": site, "Title": "ktui: zero-dependency terminal UI (TUI) library for Go", "About": about, "LD": string(ld),
+		"Link": source, "Site": site, "Title": "kTerminalUI: zero-dependency terminal UI (TUI) library for Go", "About": about, "LD": string(ld),
 	})
 	return map[string]string{
 		"index.html": b.String(), "llms.txt": short, "llms-full.txt": long, "icon.svg": icon, "card.html": c.String(),
@@ -489,7 +489,7 @@ func readNumbers(name string) (*numbers, error) {
 		switch i {
 		case 0:
 			for _, h := range cells[1:] {
-				n.Heads = append(n.Heads, strings.Replace(h, "kTerminalUI", "ktui", 1))
+				n.Heads = append(n.Heads, h)
 			}
 			continue
 		case 1:
